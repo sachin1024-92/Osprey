@@ -351,7 +351,7 @@ try {
         if ($appliedHash -ne $patchHash) {
             if (Test-Path -LiteralPath (Join-Path $Src '.git\rebase-apply')) { & $git -C $Src am --abort }
             Invoke-Logged 'Reset the source to the upstream tag' $git "-C `"$Src`" reset --hard $UpstreamTag"
-            Invoke-Logged 'Apply the Osprey patch' $git "-C `"$Src`" -c user.name=Osprey -c user.email=osprey@localhost am `"$Patch`""
+            Invoke-Logged 'Apply the Osprey patch' $git "-C `"$Src`" -c user.name=Osprey -c user.email=osprey@localhost am --keep-cr `"$Patch`""
             Set-Content -LiteralPath $stampFile -Value $patchHash
         }
     }
