@@ -19,6 +19,20 @@ Entertainment.
 - Pages shared by two LOAD segments get both protections. Homebrew that places its data right
   after its code (SharpEmu's demo does) otherwise loses execute permission on that page and
   freezes on its first frame.
+- Intel CPU support: SSE4a `MOVNTSS`/`MOVNTSD` and Zen 2 `RDPRU`, which do not exist on Intel
+  CPUs, are emulated when they trap; with `--amd-cpu` the stores are also rewritten in place as
+  `MOVSS`/`MOVSD`. KytyPS5 already covered EXTRQ, INSERTQ, CLZERO, CLWB, RDPID, MONITORX/MWAITX
+  and VRSQRTPS. `virtual_memory_allocation_tests --cpu-extensions-only` checks them all.
+- Optional `sys_modules` folder (off by default): `--sys-modules-dir <folder>` loads system
+  libraries you dumped from your own console, looking in `<folder>\<title id>` first, then
+  `<folder>`, then falling back to HLE. Only plain-CPU libraries are allowed: Ngs2, Ult,
+  LibcInternal, Json, Json2, Rtc, the font libraries and the CPU audio decoders. The log lists
+  where each library came from and how many imports went to LLE, HLE, a game module or a stub.
+- From EmuFive (see `PROVENANCE.md`): the C library, files, directories and system calls that
+  homebrew built with ps5-native-app-boilerplate needs; cache aging at flips for programs with
+  no GPU suspend points; `_Override\<title id>\` files that replace a game's own;
+  `KYTY_MOUNTS` (`/guest/path=C:\host\folder;...`) for extra mounts; `KYTY_OUTPUT_1080P=1` so
+  games render for a 1080p output instead of 4K; and a render-target fix for Wytchwood.
 - No automatic updates. KytyPS5's updater only runs in official KytyPS5 builds,
   so Osprey never downloads anything on its own.
 - `scripts/osprey/Build-Osprey.ps1` sets up the Windows toolchain from a clean PC
