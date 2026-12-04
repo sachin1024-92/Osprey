@@ -21,7 +21,9 @@
 #>
 param(
     [string]$Root = (Join-Path $env:USERPROFILE 'PS5 Emulators'),
-    [string]$Work = 'C:\osp'
+    [string]$Work = 'C:\osp',
+    # Also build virtual_memory_allocation_tests and run its CPU instruction cases.
+    [switch]$Tests
 )
 
 $ErrorActionPreference = 'Stop'
@@ -358,6 +360,13 @@ try {
     $shortcut.WorkingDirectory = $Install
     $shortcut.Description      = 'Osprey: PS5 emulator based on KytyPS5'
     $shortcut.Save()
+
+    if ($Tests) {
+        Invoke-Logged "Build the CPU instruction tests ($jobs jobs)" $cmake "--build `"$Build`" --target virtual_memory_allocation_tests --parallel $jobs"
+        $testExe = Join-Path $Build 'virtual_memory_allocation_tests.exe'
+        Invoke-Logged 'Run the CPU instruction tests' $testExe '--cpu-extensions-only' -WorkingDirectory $Build
+        Step 'TESTS PASSED  CPU instruction tests (see logs\Run_the_CPU_instruction_tests.out.txt)'
+    }
 
     Step "DONE  Osprey is installed in $Install"
 }
