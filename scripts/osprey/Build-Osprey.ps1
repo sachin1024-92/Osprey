@@ -122,6 +122,37 @@ function Invoke-Logged {
     $null = $p.Handle   # keep the handle so ExitCode is readable after the process ends
     # Wait for this process only. Start-Process -Wait would also wait for helpers that compilers leave
     # running for minutes after they finish (mspdbsrv, vctip).
+    # Every 30 seconds a heartbeat line goes to build-status.txt: minutes elapsed, output size and, while
+    # compiling, Ninja's [done/total] counter. A step that prints nothing for 5 minutes gets a STALLED?
+    # line, so a frozen step shows up in the status file instead of looking busy.
+    $started  = Get-Date
+    $lastSize = -1
+    $lastGrow = $started
+    $warned   = $false
+    while (-not $p.WaitForExit(30000)) {
+        # A heartbeat problem must never fail the build: anything that goes wrong here is skipped.
+        try {
+            $size     = 0
+            $progress = ''
+            try {
+                foreach ($f in $out, $err) {
+                    if (Test-Path -LiteralPath $f) { $size += (Get-Item -LiteralPath $f).Length }
+                }
+                $tail = (Get-Content -LiteralPath $out -Tail 5 -ErrorAction Stop) -join "`n"
+                $counters = [regex]::Matches($tail, '\[\d+/\d+\]')
+                if ($counters.Count -gt 0) { $progress = ", ninja $($counters[$counters.Count - 1].Value)" }
+            } catch { }
+            if ($size -ne $lastSize) { $lastSize = $size; $lastGrow = Get-Date; $warned = $false }
+            $minutes = ((Get-Date) - $started).TotalMinutes
+            $lines = @('{0:yyyy-MM-dd HH:mm:ss}  ... {1}: {2:N1} min, {3:N0} KB of output{4}' -f (Get-Date), $Name, $minutes, ($size / 1KB), $progress)
+            if (-not $warned -and ((Get-Date) - $lastGrow).TotalMinutes -ge 5) {
+                $warned = $true
+                $lines += '{0:yyyy-MM-dd HH:mm:ss}  STALLED?  {1}: no new output for 5 minutes' -f (Get-Date), $Name
+                Write-Host "Step '$Name' has printed nothing for 5 minutes." -ForegroundColor Yellow
+            }
+            Add-Content -LiteralPath $Status -Value $lines
+        } catch { }
+    }
     $p.WaitForExit()
     if (-not $IgnoreExitCode -and $p.ExitCode -ne 0) {
         throw "$Name failed with exit code $($p.ExitCode). See $out and $err"

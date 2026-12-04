@@ -16,10 +16,15 @@ Entertainment.
 - The launcher window is titled Osprey.
 - Loads standard FreeBSD ELF homebrew (`ET_DYN` executables that import bare NIDs), such as
   SharpEmu's demo. Official KytyPS5 rejects these files as "elf is not valid".
+- Pages shared by two LOAD segments get both protections. Homebrew that places its data right
+  after its code (SharpEmu's demo does) otherwise loses execute permission on that page and
+  freezes on its first frame.
 - No automatic updates. KytyPS5's updater only runs in official KytyPS5 builds,
   so Osprey never downloads anything on its own.
 - `scripts/osprey/Build-Osprey.ps1` sets up the Windows toolchain from a clean PC
-  and builds everything.
+  and builds everything. While a step runs it writes a heartbeat to `build-status.txt`
+  every 30 seconds (Ninja's `[done/total]` counter while compiling) and a `STALLED?`
+  line when a step prints nothing for 5 minutes.
 
 ## Build on Windows
 
@@ -54,8 +59,12 @@ and `sce_sys`. It does not decrypt PKG files, firmware or keys.
 
 ## Status
 
-Same compatibility as KytyPS5 `d3e3251`: the KytyPS5 compatibility site lists
-327 of 518 tested games reaching gameplay.
+Same compatibility as KytyPS5 `d3e3251` for commercial games: the KytyPS5
+compatibility site lists 327 of 518 tested games reaching gameplay.
+
+Homebrew: SharpEmu's demo (a small Breakout game, `SEMU00001`) is playable at about
+58 fps on an RTX 5060 Laptop GPU, with keyboard input (J = Cross, arrow keys = D-pad).
+KytyPS5 `d3e3251` refuses to load it.
 
 ## Roadmap
 
