@@ -47,6 +47,9 @@ constexpr char ELFOSABI_FREEBSD = 9; // FreeBSD operating system
 
 constexpr Elf64_Half ET_DYNEXEC = 0xfe10; // Executable file
 constexpr Elf64_Half ET_DYNAMIC = 0xfe18; // Shared
+// Osprey: a standard position-independent executable (ET_DYN), the format homebrew built with
+// open PS5 toolchains uses. It is loaded as a main program, like ET_DYNEXEC.
+constexpr Elf64_Half ET_STANDARD_DYN = 3;
 
 // #define SHT_PROGBITS 1
 

@@ -501,8 +501,10 @@ bool Elf64::IsValid() const {
 		return false;
 	}
 
-	if (m_ehdr->e_type != ET_DYNEXEC && m_ehdr->e_type != ET_DYNAMIC) {
-		LOGF("ehdr->e_type (%04x) != ET_DYNEXEC && m_ehdr->e_type != ET_DYNAMIC\n", m_ehdr->e_type);
+	if (m_ehdr->e_type != ET_DYNEXEC && m_ehdr->e_type != ET_DYNAMIC &&
+	    m_ehdr->e_type != ET_STANDARD_DYN) {
+		LOGF("ehdr->e_type (%04x) is not ET_DYNEXEC, ET_DYNAMIC or a standard ET_DYN\n",
+		     m_ehdr->e_type);
 		return false;
 	}
 

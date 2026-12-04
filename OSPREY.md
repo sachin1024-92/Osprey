@@ -1,0 +1,84 @@
+# Osprey
+
+Osprey is our PlayStation 5 emulator for Windows. On day one it is a fork of
+[KytyPS5](https://github.com/KytyPS5/KytyPS5) at tag `KytyPS5-2026-12-04-d3e3251`
+(commit `d3e3251`), so it runs exactly what that KytyPS5 build runs. Features from
+AnyPS5, SharpEmu and RPCSX get merged in step by step (see Roadmap).
+
+Osprey is not affiliated with Sony Interactive Entertainment, KytyPS5, AnyPS5,
+SharpEmu or RPCSX. "PlayStation" and "PS5" are trademarks of Sony Interactive
+Entertainment.
+
+## What differs from KytyPS5
+
+- Builds identify themselves as `Fork build Osprey <commit>` in the game window
+  title, the log and crash reports.
+- The launcher window is titled Osprey.
+- Loads standard FreeBSD ELF homebrew (`ET_DYN` executables that import bare NIDs), such as
+  SharpEmu's demo. Official KytyPS5 rejects these files as "elf is not valid".
+- No automatic updates. KytyPS5's updater only runs in official KytyPS5 builds,
+  so Osprey never downloads anything on its own.
+- `scripts/osprey/Build-Osprey.ps1` sets up the Windows toolchain from a clean PC
+  and builds everything.
+
+## Build on Windows
+
+Requirements: Python 3, Visual Studio 2022 Build Tools with the C++ workload and
+"C++ Clang tools for Windows" (clang-cl; MSVC `cl.exe` is rejected at configure
+time), CMake 3.22 or newer, Ninja, Qt 6.10 for msvc2022_64 (Concurrent, Network,
+Widgets), glslang, Git, and a GPU with Vulkan 1.3.
+
+From an x64 Native Tools prompt, with Visual Studio's `VC\Tools\Llvm\x64\bin` on PATH:
+
+```
+git submodule update --init --recursive
+cmake -S . -B _Build/windows -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+  -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl ^
+  -DCMAKE_PREFIX_PATH=C:/path/to/Qt/6.10.3/msvc2022_64 ^
+  -DKYTY_BUILD_ORIGIN=Fork -DKYTY_BUILD_REPOSITORY=Osprey
+cmake --build _Build/windows --target launcher --parallel
+cmake --install _Build/windows --prefix _Build/windows/install
+```
+
+`scripts/osprey/Build-Osprey.ps1` automates the same steps: it installs the
+toolchain with winget, clones the pinned upstream tag, applies the Osprey patch
+and builds.
+
+## Run
+
+- `kyty_launcher.exe`: add your game folders, then start a game.
+- Command line: `kyty_emulator.exe --game "<folder that contains eboot.bin>"`
+
+Osprey needs games dumped from your own console, as a folder with `eboot.bin`
+and `sce_sys`. It does not decrypt PKG files, firmware or keys.
+
+## Status
+
+Same compatibility as KytyPS5 `d3e3251`: the KytyPS5 compatibility site lists
+327 of 518 tested games reaching gameplay.
+
+## Roadmap
+
+1. Sync with KytyPS5 upstream monthly and keep the `ctest` suite green.
+2. AnyPS5 PRX libraries: port function bodies behind KytyPS5's NID registry,
+   starting with the NIDs logged as "Unresolved import stub".
+3. AnyPS5's AMD-only instruction lowering (`--to-intel`): this matters on Intel
+   CPUs such as the Core Ultra 9 275HX. KytyPS5 already patches CLZERO.
+4. Shader recompiler: run AnyPS5's RDNA2-to-SPIR-V recompiler beside KytyPS5's
+   and gate both with SPIRV-Tools validation.
+5. SharpEmu fixes, rewritten in C++: AGC packet handling, tessellation and ray
+   tracing, AMPR and PlayGo.
+6. RPCSX as a reference for kernel semantics only. Its orbis-kernel is MIT;
+   rpcsx-ui is GPL-3.0 and stays out.
+7. Community forks get reviewed before import: Jetsku/KytyPS5,
+   Coder787-source/KytyPlus, crazyquark/kytyps5.
+
+Every import keeps its authorship (`git am` or cherry-pick) and gets a row in
+`PROVENANCE.md`.
+
+## License
+
+GPL-2.0-only, same as KytyPS5 (see `LICENSE`). The original Kyty MIT notice is
+in `LICENSES/Kyty-MIT.txt`, and third-party licenses ship in the install's
+`licenses` folder. Anyone who receives an Osprey binary is entitled to its
+complete corresponding source code.

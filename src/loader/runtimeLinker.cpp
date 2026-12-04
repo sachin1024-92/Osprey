@@ -1367,6 +1367,14 @@ void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* p
 	}
 
 	*out_info = {.name = name};
+	if (ids.size() == 1 && name.size() == 11) {
+		// Osprey: standard-ELF homebrew imports bare NIDs, without library or module ids. Bind each
+		// one to the HLE library that exports that NID.
+		if (const auto* rec = m_symbols->FindByNid(name, type); rec != nullptr) {
+			*out_info = *rec;
+		}
+		return;
+	}
 	if (ids.size() != 3) {
 		return;
 	}
@@ -1863,7 +1871,8 @@ void RuntimeLinker::ParseProgramDynamicInfo(Program* program) {
 	GetDynValue(elf, &jmprel_type, DT_OS_PLTREL);
 	GetDynValue(elf, &jmprel_type, DT_PLTREL);
 
-	EXIT_NOT_IMPLEMENTED(jmprel_type != DT_RELA);
+	// A standard ELF with no PLT relocations (Osprey: homebrew) has no DT_PLTREL at all.
+	EXIT_NOT_IMPLEMENTED(jmprel_type != 0 && jmprel_type != DT_RELA);
 	if (jmprel_type == DT_RELA) {
 		EXIT_NOT_IMPLEMENTED(elf->HasDynValue(DT_OS_JMPREL) && elf->HasDynValue(DT_JMPREL));
 		EXIT_NOT_IMPLEMENTED(elf->HasDynValue(DT_OS_PLTRELSZ) && elf->HasDynValue(DT_PLTRELSZ));
@@ -1941,7 +1950,8 @@ void RuntimeLinker::Relocate(Program* program) {
 
 	EXIT_NOT_IMPLEMENTED(program->dynamic_info->symbol_table_entry_size != sizeof(Elf64_Sym));
 	EXIT_NOT_IMPLEMENTED(program->dynamic_info->rela_table_entry_size != sizeof(Elf64_Rela));
-	EXIT_NOT_IMPLEMENTED(program->dynamic_info->jmprela_table == nullptr);
+	EXIT_NOT_IMPLEMENTED(program->dynamic_info->jmprela_table == nullptr &&
+	                     program->dynamic_info->jmprela_table_size != 0);
 	EXIT_NOT_IMPLEMENTED(program->dynamic_info->rela_table == nullptr);
 	EXIT_NOT_IMPLEMENTED(program->dynamic_info->symbol_table == nullptr);
 
