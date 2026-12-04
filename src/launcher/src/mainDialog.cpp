@@ -25,8 +25,10 @@
 #include <QProcess>
 #include <QRadioButton>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QSettings>
 #include <QStringList>
+#include <QStyle>
 #include <QStyleHints>
 #include <QVariant>
 #include <QtCore>
@@ -197,7 +199,15 @@ void MainDialogPrivate::Setup(MainDialog* main_dialog) {
 	m_ui->verticalLayout_4->setSpacing(6);
 
 	if (g_last_geometry.isEmpty()) {
-		main_dialog->resize(1280, 820);
+		// Osprey: 1280x820 on a screen with room for it, otherwise maximized, so the footer never
+		// starts out under the taskbar (a 2560x1600 laptop at 200% has 1280x800 to offer).
+		const int  title = main_dialog->style()->pixelMetric(QStyle::PM_TitleBarHeight);
+		const auto room  = main_dialog->screen()->availableGeometry().size() - QSize(16, title + 16);
+		if (room.width() >= 1280 && room.height() >= 820) {
+			main_dialog->resize(1280, 820);
+		} else {
+			main_dialog->setWindowState(main_dialog->windowState() | Qt::WindowMaximized);
+		}
 	}
 	m_main_dialog->restoreGeometry(g_last_geometry);
 

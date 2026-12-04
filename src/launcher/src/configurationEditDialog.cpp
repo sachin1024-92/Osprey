@@ -479,7 +479,11 @@ void ConfigurationEditDialog::GrowToFitContents() {
 		    static_cast<QScrollArea*>(tabs->widget(i))->widget()->minimumSizeHint());
 	}
 	const QSize chrome = size() - tabs->currentWidget()->size();
-	resize(size().expandedTo(content + chrome).boundedTo(screen()->availableGeometry().size()));
+	// Osprey: leave room for the title bar and the borders, so OK and Cancel stay above the
+	// taskbar on small or high-DPI screens; the tabs scroll.
+	const int  title = style()->pixelMetric(QStyle::PM_TitleBarHeight, nullptr, this);
+	const auto room  = screen()->availableGeometry().size() - QSize(16, title + 16);
+	resize(size().expandedTo(content + chrome).boundedTo(room));
 }
 
 void ConfigurationEditDialog::ShowTab(QWidget* page) {
