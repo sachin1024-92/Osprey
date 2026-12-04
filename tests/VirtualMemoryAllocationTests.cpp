@@ -6648,29 +6648,10 @@ int main(int argc, char** argv) {
 	}
 #endif
 #if defined(__linux__) || KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+	// Osprey: every AMD-only instruction case, for a quick check on an Intel host. Unbuffered, so a
+	// crash still leaves the cases that ran in the log.
 	if (argc == 2 && std::strcmp(argv[1], "--cpu-extensions-only") == 0) {
-		RunTest(TestCpuExtensionContexts);
-		RunTest(TestPackedBitFieldInsert);
-		RunTest(TestCpuExtensionPatches);
-		RunTest(TestTimeStampCounterPatches);
-		return g_failed_tests == 0 ? 0 : 1;
-	}
-	if (argc == 2 && std::strcmp(argv[1], "--extrq-only") == 0) {
-		RunTest(TestPackedBitFieldExtract);
-		return g_failed_tests == 0 ? 0 : 1;
-	}
-	if (argc == 2 && std::strcmp(argv[1], "--rsqrt-only") == 0) {
-		RunTest(TestPackedReciprocalSquareRoot);
-		return g_failed_tests == 0 ? 0 : 1;
-	}
-#endif
-	if (argc == 2 && std::strcmp(argv[1], "--red-zone-patcher-only") == 0) {
-		RunTest(TestWindowsGuestRedZoneStaticPatcher);
-		return g_failed_tests == 0 ? 0 : 1;
-	}
-#if defined(__linux__) || KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
-	// Osprey: only the AMD-only instruction cases, for a quick check on an Intel host.
-	if (argc == 2 && std::strcmp(argv[1], "--cpu-extensions-only") == 0) {
+		std::setvbuf(stdout, nullptr, _IONBF, 0);
 		RunTest(TestPackedReciprocalSquareRoot);
 		RunTest(TestPackedBitFieldExtract);
 		RunTest(TestCpuExtensionContexts);
@@ -6686,7 +6667,19 @@ int main(int argc, char** argv) {
 		std::printf("VirtualMemoryAllocationTests: all CPU extension cases passed\n");
 		return 0;
 	}
+	if (argc == 2 && std::strcmp(argv[1], "--extrq-only") == 0) {
+		RunTest(TestPackedBitFieldExtract);
+		return g_failed_tests == 0 ? 0 : 1;
+	}
+	if (argc == 2 && std::strcmp(argv[1], "--rsqrt-only") == 0) {
+		RunTest(TestPackedReciprocalSquareRoot);
+		return g_failed_tests == 0 ? 0 : 1;
+	}
 #endif
+	if (argc == 2 && std::strcmp(argv[1], "--red-zone-patcher-only") == 0) {
+		RunTest(TestWindowsGuestRedZoneStaticPatcher);
+		return g_failed_tests == 0 ? 0 : 1;
+	}
 
 	RunTest(TestFlexibleZeroingTracksBackingLifetime);
 #if defined(__x86_64__) || defined(_M_X64)
