@@ -13,7 +13,12 @@ Entertainment.
 
 - Builds identify themselves as `Fork build Osprey <commit>` in the game window
   title, the log and crash reports.
-- The launcher window is titled Osprey.
+- A redesigned launcher. The Osprey theme (dark, one blue-to-violet accent) is the default;
+  System, Dark and Light are still in the theme list. Games show as a grid of cover cards
+  that fills the window, with PS5 Pro and VR badges, the serial and the size. Selecting a
+  game shows its artwork behind the grid and a bar with its details and a Play button.
+  Covers and artwork load in the background, so a large library does not freeze the window.
+  Settings are kept in `Osprey.ini`, apart from KytyPS5's `Kyty.ini`.
 - Loads standard FreeBSD ELF homebrew (`ET_DYN` executables that import bare NIDs), such as
   SharpEmu's demo. Official KytyPS5 rejects these files as "elf is not valid".
 - Pages shared by two LOAD segments get both protections. Homebrew that places its data right
