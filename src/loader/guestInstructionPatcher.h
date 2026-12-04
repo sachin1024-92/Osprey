@@ -55,6 +55,8 @@ struct GuestInstructionPatchResult {
 	InstructionPatchCounts clzero;
 	InstructionPatchCounts monitor_wait;
 	InstructionPatchCounts rdtsc;
+	// Osprey: SSE4a MOVNTSS/MOVNTSD.
+	InstructionPatchCounts movnts;
 };
 
 void RegisterGuestInstructionPatchModule(void* module_ptr, uint64_t module_size,

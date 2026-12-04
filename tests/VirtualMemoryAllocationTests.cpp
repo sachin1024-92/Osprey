@@ -5077,6 +5077,233 @@ void TestCpuExtensionContexts() {
 	std::printf("[host]    %-48s ok\n", test);
 }
 
+// Osprey: SSE4a MOVNTSS/MOVNTSD and Zen 2 RDPRU, which raise #UD on Intel CPUs. The context cases
+// call the emulator directly, so they check the same results on AMD and Intel hosts.
+void TestNonTemporalScalarStoreContexts() {
+	const char*             test = "NonTemporalScalarStoreContexts";
+	SavedInstructionContext context;
+	std::array<uint8_t, 256> xmm {};
+	for (size_t i = 0; i < xmm.size(); ++i) {
+		xmm[i] = static_cast<uint8_t>(0x80 + i);
+	}
+	std::memcpy(context.Xmm(), xmm.data(), xmm.size());
+	alignas(64) std::array<uint8_t, 64> data {};
+	const auto         address  = reinterpret_cast<uint64_t>(data.data());
+	constexpr uint64_t sentinel = 0x8192a3b4c5d6e700ull;
+	std::array<uint64_t, 16> expected {};
+	const auto reset_gprs = [&] {
+		for (uint8_t reg = 0; reg < 16; ++reg) {
+			context.Gpr(reg) = expected[reg] = sentinel | reg;
+		}
+	};
+	const auto store = [&](std::initializer_list<uint8_t> bytes, size_t offset, uint8_t source,
+	                       size_t width, const char* what) {
+		std::array<uint8_t, 16> instruction {};
+		std::copy(bytes.begin(), bytes.end(), instruction.begin());
+		data.fill(0xa5);
+		context.Flags() = 0x897;
+		context.Rip()   = reinterpret_cast<uintptr_t>(instruction.data());
+		Check(test,
+		      EmulateInstructionContext(&context.native) &&
+		          context.Rip() == reinterpret_cast<uintptr_t>(instruction.data()) + bytes.size(),
+		      what);
+		_mm_sfence();
+		for (size_t i = 0; i < data.size(); ++i) {
+			const bool    stored = i >= offset && i < offset + width;
+			const uint8_t want   = stored ? xmm[source * 16u + (i - offset)] : 0xa5;
+			Check(test, data[i] == want, what);
+		}
+		for (uint8_t reg = 0; reg < 16; ++reg) {
+			Check(test, static_cast<uint64_t>(context.Gpr(reg)) == expected[reg], what);
+		}
+		Check(test,
+		      context.Flags() == 0x897 && std::memcmp(context.Xmm(), xmm.data(), xmm.size()) == 0,
+		      what);
+	};
+
+	reset_gprs();
+	context.Gpr(7) = expected[7] = address; // RDI
+	store({0xf3, 0x0f, 0x2b, 0x17}, 0, 2, 4, "MOVNTSS [rdi], xmm2 failed");
+	store({0xf2, 0x0f, 0x2b, 0x57, 0x08}, 8, 2, 8, "MOVNTSD [rdi+8], xmm2 failed");
+	store({0xf2, 0x44, 0x0f, 0x2b, 0x57, 0x10}, 16, 10, 8, "MOVNTSD [rdi+16], xmm10 failed");
+	reset_gprs();
+	context.Gpr(12) = expected[12] = address - 4; // [r12 + r13*4 + 32] = address + 40
+	context.Gpr(13) = expected[13] = 3;
+	store({0xf3, 0x43, 0x0f, 0x2b, 0x4c, 0xac, 0x20}, 40, 1, 4,
+	      "MOVNTSS [r12+r13*4+32], xmm1 failed");
+
+	// FS/GS operands are refused without touching memory, as for CLZERO.
+	reset_gprs();
+	context.Gpr(7) = expected[7] = address;
+	for (const uint8_t prefix: {uint8_t {0x64}, uint8_t {0x65}}) {
+		std::array<uint8_t, 16> instruction {prefix, 0xf3, 0x0f, 0x2b, 0x17};
+		data.fill(0xa5);
+		context.Rip() = reinterpret_cast<uintptr_t>(instruction.data());
+		Check(test,
+		      !EmulateInstructionContext(&context.native) &&
+		          context.Rip() == reinterpret_cast<uintptr_t>(instruction.data()),
+		      "segment-relative MOVNTSS was accepted as a flat store");
+		Check(test, std::all_of(data.begin(), data.end(), [](uint8_t b) { return b == 0xa5; }),
+		      "rejected segment-relative MOVNTSS changed memory");
+	}
+
+	// RDPRU: ECX 0 (MPERF) and 1 (APERF) read the TSC with CF set; anything else reads 0 with CF
+	// clear. Only RAX, RDX and CF change, and the upper halves of RAX and RDX are zeroed.
+	const std::array<uint8_t, 16> rdpru {0x0f, 0x01, 0xfd};
+	for (const uint32_t selector: {0u, 1u, 2u, 0xffffffffu}) {
+		const bool supported = selector <= 1;
+		bool       checked   = false;
+		for (int attempt = 0; attempt < 100 && !checked; ++attempt) {
+			reset_gprs();
+			context.Gpr(1) = expected[1] = (uint64_t {0xabcdef} << 32u) | selector;
+			context.Flags() = supported ? 0x896 : 0x897;
+			context.Rip()   = reinterpret_cast<uintptr_t>(rdpru.data());
+			const uint64_t before = __rdtsc();
+			Check(test,
+			      EmulateInstructionContext(&context.native) &&
+			          context.Rip() == reinterpret_cast<uintptr_t>(rdpru.data()) + 3,
+			      "RDPRU was rejected or advanced RIP incorrectly");
+			const uint64_t after = __rdtsc();
+			const auto     rax   = static_cast<uint64_t>(context.Gpr(0));
+			const auto     rdx   = static_cast<uint64_t>(context.Gpr(2));
+			Check(test, (rax >> 32u) == 0 && (rdx >> 32u) == 0,
+			      "RDPRU did not zero the upper halves of RAX and RDX");
+			for (uint8_t reg = 0; reg < 16; ++reg) {
+				Check(test, reg == 0 || reg == 2 ||
+				                static_cast<uint64_t>(context.Gpr(reg)) == expected[reg],
+				      "RDPRU changed a GPR other than RAX and RDX");
+			}
+			Check(test, (context.Flags() & ~uint64_t {1}) == 0x896,
+			      "RDPRU changed a flag other than CF");
+			const uint64_t value = (rdx << 32u) | rax;
+			if (!supported) {
+				Check(test, value == 0 && (context.Flags() & 1) == 0,
+				      "unsupported RDPRU register returned data or set CF");
+				checked = true;
+			} else {
+				Check(test, (context.Flags() & 1) == 1, "RDPRU MPERF/APERF did not set CF");
+				// A thread that migrates between cores can see a TSC step; try again then.
+				checked = value >= before && value <= after;
+			}
+		}
+		Check(test, checked, "RDPRU MPERF/APERF did not read the TSC");
+	}
+	std::printf("[host]    %-48s ok\n", test);
+}
+
+// Osprey: the same instructions run as real guest code. Before patching they execute natively on
+// AMD hosts and trap into the emulator on Intel hosts; the AMD CPU patcher then turns MOVNTSS and
+// MOVNTSD into MOVSS and MOVSD in place, so they stop trapping.
+void TestNonTemporalScalarStorePatches() {
+	const char*        test      = "NonTemporalScalarStorePatches";
+	constexpr uint64_t code_size = 0x4000;
+	const auto         mapping   = Libs::LibKernel::Memory::AllocateProgramMemory(
+	    0x90a000000, code_size * 2, Common::VirtualMemory::Mode::ExecuteReadWrite,
+	    "movnts_test");
+	Check(test, mapping != 0, "failed to allocate MOVNTSS/MOVNTSD fixture");
+	InstructionTestScope restore {mapping, code_size * 2};
+	restore.InstallHandler(test);
+	const auto                     host = Loader::GetGuestInstructionHostFeatures();
+	const std::array<uintptr_t, 1> starts {mapping};
+	const auto                     register_module = [&] {
+		std::memset(reinterpret_cast<void*>(mapping + code_size), 0, code_size);
+		Loader::RegisterGuestInstructionPatchModule(reinterpret_cast<void*>(mapping), code_size,
+		                                            reinterpret_cast<void*>(mapping + code_size),
+		                                            code_size);
+	};
+	Xbyak::CodeGenerator code(code_size, reinterpret_cast<void*>(mapping));
+	code.movups(code.xmm0, code.ptr[code.rdi]);
+	code.movups(code.xmm9, code.ptr[code.rdi + 16]);
+	const size_t movntss_offset = code.getSize();
+	for (const uint8_t byte: {0xf3, 0x0f, 0x2b, 0x06}) {
+		code.db(byte); // MOVNTSS [rsi], xmm0
+	}
+	const size_t movntsd_offset = code.getSize();
+	for (const uint8_t byte: {0xf2, 0x44, 0x0f, 0x2b, 0x4e, 0x08}) {
+		code.db(byte); // MOVNTSD [rsi+8], xmm9
+	}
+	code.sfence();
+	code.ret();
+	Check(test, Xbyak::GetError() == 0, "failed to generate MOVNTSS/MOVNTSD fixture");
+	using GuestFunction = void(KYTY_SYSV_ABI*)(const uint64_t*, uint64_t*);
+	const auto function = reinterpret_cast<GuestFunction>(mapping);
+	const std::array<uint64_t, 4> input {0x1122334455667788ull, 0x99aabbccddeeff00ull,
+	                                     0x0123456789abcdefull, 0xfedcba9876543210ull};
+	const auto run = [&](const char* what) {
+		std::array<uint64_t, 3> output {~uint64_t {0}, ~uint64_t {0}, ~uint64_t {0}};
+		function(input.data(), output.data());
+		Check(test,
+		      output[0] == (0xffffffff00000000ull | (input[0] & 0xffffffffull)) &&
+		          output[1] == input[2] && output[2] == ~uint64_t {0},
+		      what);
+	};
+
+	const auto traps_before = g_instruction_traps;
+	run("unpatched MOVNTSS/MOVNTSD stored the wrong data");
+	Check(test, host.sse4a || g_instruction_traps == traps_before + 2,
+	      "unpatched MOVNTSS/MOVNTSD did not trap into the emulator on an Intel host");
+
+	const std::vector<uint8_t> original(code.getCode(), code.getCurr());
+	register_module();
+	const auto disabled =
+	    Loader::PatchGuestInstructions(mapping, code.getSize(), starts, false, false, {});
+	Check(test,
+	      disabled.movnts.found == 0 &&
+	          std::equal(original.begin(), original.end(), code.getCode()),
+	      "disabled AMD option changed MOVNTSS/MOVNTSD");
+	register_module();
+	Loader::GuestInstructionHostFeatures with_sse4a {};
+	with_sse4a.sse4a = true;
+	const auto supported =
+	    Loader::PatchGuestInstructions(mapping, code.getSize(), starts, false, true, with_sse4a);
+	Check(test,
+	      supported.movnts.found == 0 &&
+	          std::equal(original.begin(), original.end(), code.getCode()),
+	      "MOVNTSS/MOVNTSD were patched on a host with SSE4a");
+	register_module();
+	const auto enabled =
+	    Loader::PatchGuestInstructions(mapping, code.getSize(), starts, false, true, {});
+	const auto* patched = code.getCode();
+	Check(test,
+	      enabled.movnts.found == 2 && enabled.movnts.native == 2 &&
+	          enabled.movnts.trapped == 0 && patched[movntss_offset + 2] == 0x11 &&
+	          patched[movntsd_offset + 3] == 0x11,
+	      "MOVNTSS/MOVNTSD were not rewritten as MOVSS/MOVSD in place");
+	for (size_t i = 0; i < original.size(); ++i) {
+		if (i != movntss_offset + 2 && i != movntsd_offset + 3) {
+			Check(test, patched[i] == original[i], "MOVNTSS/MOVNTSD rewrite changed other bytes");
+		}
+	}
+	const auto traps_after_patch = g_instruction_traps;
+	run("patched MOVSS/MOVSD stored the wrong data");
+	Check(test, g_instruction_traps == traps_after_patch, "patched MOVSS/MOVSD still trapped");
+
+	// RDPRU as real code: CF follows the selector on any host (native on Zen 2, emulated on
+	// Intel).
+	code.reset();
+	code.mov(code.ecx, code.edi);
+	for (const uint8_t byte: {0x0f, 0x01, 0xfd}) {
+		code.db(byte); // RDPRU
+	}
+	code.setc(code.cl);
+	code.movzx(code.ecx, code.cl);
+	code.mov(code.dword[code.rsi], code.eax);
+	code.mov(code.dword[code.rsi + 4], code.edx);
+	code.mov(code.dword[code.rsi + 8], code.ecx);
+	code.ret();
+	Check(test, Xbyak::GetError() == 0, "failed to generate RDPRU fixture");
+	using RdpruFunction = void(KYTY_SYSV_ABI*)(uint64_t, uint32_t*);
+	const auto rdpru_function = reinterpret_cast<RdpruFunction>(mapping);
+	std::array<uint32_t, 3> result {};
+	rdpru_function(1, result.data());
+	Check(test, result[2] == 1, "RDPRU APERF did not set CF");
+	result = {0xdeadbeef, 0xdeadbeef, 0xdeadbeef};
+	rdpru_function(7, result.data());
+	Check(test, result[0] == 0 && result[1] == 0 && result[2] == 0,
+	      "RDPRU with an unsupported register returned data or set CF");
+	std::printf("[host]    %-48s ok\n", test);
+}
+
 void TestPackedReciprocalSquareRoot() {
 	const char* test = "PackedReciprocalSquareRoot";
 	constexpr uint64_t code_size = 0x4000;
@@ -6441,6 +6668,25 @@ int main(int argc, char** argv) {
 		RunTest(TestWindowsGuestRedZoneStaticPatcher);
 		return g_failed_tests == 0 ? 0 : 1;
 	}
+#if defined(__linux__) || KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+	// Osprey: only the AMD-only instruction cases, for a quick check on an Intel host.
+	if (argc == 2 && std::strcmp(argv[1], "--cpu-extensions-only") == 0) {
+		RunTest(TestPackedReciprocalSquareRoot);
+		RunTest(TestPackedBitFieldExtract);
+		RunTest(TestCpuExtensionContexts);
+		RunTest(TestNonTemporalScalarStoreContexts);
+		RunTest(TestNonTemporalScalarStorePatches);
+		RunTest(TestPackedBitFieldInsert);
+		RunTest(TestCpuExtensionPatches);
+		RunTest(TestTimeStampCounterPatches);
+		if (g_failed_tests != 0) {
+			std::printf("VirtualMemoryAllocationTests: %d case(s) failed\n", g_failed_tests);
+			return 1;
+		}
+		std::printf("VirtualMemoryAllocationTests: all CPU extension cases passed\n");
+		return 0;
+	}
+#endif
 
 	RunTest(TestFlexibleZeroingTracksBackingLifetime);
 #if defined(__x86_64__) || defined(_M_X64)
@@ -6450,6 +6696,8 @@ int main(int argc, char** argv) {
 	RunTest(TestPackedReciprocalSquareRoot);
 	RunTest(TestPackedBitFieldExtract);
 	RunTest(TestCpuExtensionContexts);
+	RunTest(TestNonTemporalScalarStoreContexts);
+	RunTest(TestNonTemporalScalarStorePatches);
 	RunTest(TestPackedBitFieldInsert);
 	RunTest(TestCpuExtensionPatches);
 	RunTest(TestTimeStampCounterPatches);

@@ -128,7 +128,9 @@ enum class InstructionReplacement {
 	CacheLineWriteBack,
 	CacheLineZero,
 	MonitorWait,
-	ReadTimeStampCounter
+	ReadTimeStampCounter,
+	// Osprey: SSE4a MOVNTSS/MOVNTSD, rewritten in place as MOVSS/MOVSD stores.
+	NonTemporalScalarStore
 };
 
 struct InstructionRewrite {
@@ -148,14 +150,17 @@ InstructionPatchCounts& ReplacementCounts(GuestInstructionPatchResult& result,
 		case InstructionReplacement::CacheLineZero: return result.clzero;
 		case InstructionReplacement::MonitorWait: return result.monitor_wait;
 		case InstructionReplacement::ReadTimeStampCounter: return result.rdtsc;
+		case InstructionReplacement::NonTemporalScalarStore: return result.movnts;
 		default: return result.clwb;
 	}
 }
 
 bool UsesInstructionTrap(InstructionReplacement replacement, bool trap_replacements) {
-	// RDTSC does not fault, so a trap fallback would keep the host rate.
+	// RDTSC does not fault, so a trap fallback would keep the host rate. A copied MOVNTSS/MOVNTSD
+	// would lose its RIP-relative target, so those are always encoded as MOVSS/MOVSD.
 	return replacement != InstructionReplacement::None &&
 	       replacement != InstructionReplacement::ReadTimeStampCounter &&
+	       replacement != InstructionReplacement::NonTemporalScalarStore &&
 	       (trap_replacements || replacement == InstructionReplacement::InsertQ ||
 	        replacement == InstructionReplacement::ReadProcessorId);
 }
@@ -883,6 +888,17 @@ bool IsSupportedBitFieldInstruction(const DecodedCodeInstruction& decoded) {
 	       decoded.instruction.length == opcode + (immediate ? 5 : 3);
 }
 
+// Osprey: an SSE4a MOVNTSS/MOVNTSD store to memory, without LOCK (which makes it #UD everywhere).
+bool IsNonTemporalScalarStore(const DecodedCodeInstruction& decoded) {
+	const auto mnemonic = decoded.instruction.mnemonic;
+	return (mnemonic == ZYDIS_MNEMONIC_MOVNTSS || mnemonic == ZYDIS_MNEMONIC_MOVNTSD) &&
+	       decoded.instruction.encoding == ZYDIS_INSTRUCTION_ENCODING_LEGACY &&
+	       decoded.instruction.operand_count_visible == 2 &&
+	       decoded.operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+	       decoded.operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+	       (decoded.instruction.attributes & ZYDIS_ATTRIB_HAS_LOCK) == 0;
+}
+
 void GenerateExtractQ(const DecodedCodeInstruction& decoded, Xbyak::CodeGenerator& generator) {
 	const Xbyak::Xmm destination(decoded.operands[0].reg.value - ZYDIS_REGISTER_XMM0);
 	// Keep spills below the guest red zone on both hosts, and restore all modified flags/GPRs.
@@ -971,6 +987,8 @@ void CollectAmdInstructions(const DecodedFunction&                   function,
 		            instruction.mnemonic == ZYDIS_MNEMONIC_MWAITX) &&
 		           instruction.raw.prefix_count == 0) {
 			replacement = InstructionReplacement::MonitorWait;
+		} else if (!host_features.sse4a && IsNonTemporalScalarStore(decoded)) {
+			replacement = InstructionReplacement::NonTemporalScalarStore;
 		} else {
 			continue;
 		}
@@ -1049,6 +1067,23 @@ bool NeedsTrapRedZoneProtection(const DecodedCodeInstruction& decoded) {
 #endif
 }
 
+// Osprey: MOVNTSS (F3 0F 2B) and MOVNTSD (F2 0F 2B) store like MOVSS (F3 0F 11) and MOVSD
+// (F2 0F 11) with the same prefixes, ModRM, SIB and displacement, so changing the opcode byte turns
+// them into ordinary stores of the same length. Ordinary stores are ordered more strongly than
+// non-temporal ones, so code that fences around them stays correct.
+bool RewriteNonTemporalScalarStore(u8* code, const ZydisDecodedInstruction& instruction) {
+	// Legacy prefixes and REX come first; the first 0F is then the opcode escape.
+	size_t escape = 0;
+	while (escape + 1 < instruction.length && code[escape] != 0x0f) {
+		++escape;
+	}
+	if (escape + 1 >= instruction.length || code[escape + 1] != 0x2b) {
+		return false;
+	}
+	code[escape + 1] = 0x11;
+	return true;
+}
+
 // MWAITX may return at any time and needs no armed monitor, so MONITORX becomes a NOP and MWAITX a
 // PAUSE, each in its own three bytes.
 void RewriteMonitorWait(u8* code, ZydisMnemonic mnemonic) {
@@ -1070,6 +1105,13 @@ void TrapUnrelocatedInstructions(const PatchModule& module, const DecodedFunctio
 		if (rewrite.replacement == InstructionReplacement::MonitorWait) {
 			RewriteMonitorWait(reinterpret_cast<u8*>(address), decoded.instruction.mnemonic);
 			++result.monitor_wait.native;
+			continue;
+		}
+		if (rewrite.replacement == InstructionReplacement::NonTemporalScalarStore) {
+			// Left unchanged, the store still traps and the emulator performs it.
+			if (RewriteNonTemporalScalarStore(reinterpret_cast<u8*>(address), decoded.instruction)) {
+				++result.movnts.native;
+			}
 			continue;
 		}
 		if (NeedsTrapRedZoneProtection(decoded)) {
@@ -1144,6 +1186,12 @@ void RelocateGuestInstructions(PatchModule* module, const DecodedFunction& funct
 						if (decoded->instruction.mnemonic == ZYDIS_MNEMONIC_MWAITX) {
 							generator.pause();
 						}
+					} else if (replacement == InstructionReplacement::NonTemporalScalarStore) {
+						encoded = EncodeRelocatedInstruction(
+						    *decoded, generator, protect_red_zone ? GuestRedZoneSize : 0,
+						    decoded->instruction.mnemonic == ZYDIS_MNEMONIC_MOVNTSS
+						        ? ZYDIS_MNEMONIC_MOVSS
+						        : ZYDIS_MNEMONIC_MOVSD);
 					} else {
 						// CLFLUSH writes back dirty data too; invalidation is a permitted stronger
 						// action.
@@ -1212,9 +1260,11 @@ void RelocateGuestInstructions(PatchModule* module, const DecodedFunction& funct
 	uintptr_t                                    covered_until {};
 	for (auto site_it = rewrite_sites.begin(); site_it != rewrite_sites.end(); ++site_it) {
 		const uintptr_t site = site_it->first;
-		// MONITORX and MWAITX are rewritten in place unless another site's span covers them.
+		// MONITORX and MWAITX, and MOVNTSS/MOVNTSD, are rewritten in place unless another site's span
+		// covers them.
 		if (site < covered_until ||
-		    site_it->second.replacement == InstructionReplacement::MonitorWait) {
+		    site_it->second.replacement == InstructionReplacement::MonitorWait ||
+		    site_it->second.replacement == InstructionReplacement::NonTemporalScalarStore) {
 			continue;
 		}
 

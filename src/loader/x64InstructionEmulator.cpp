@@ -408,6 +408,8 @@ struct Context {
 	[[nodiscard]] uint64_t Rip() const { return native->Rip; }
 	void                   Advance(size_t length) { native->Rip += length; }
 	[[nodiscard]] void*    Xmm(uint8_t index) const { return &native->Xmm0 + index; }
+	[[nodiscard]] uint64_t Flags() const { return native->EFlags; }
+	void SetFlags(uint64_t flags) const { native->EFlags = static_cast<DWORD>(flags); }
 
 	[[nodiscard]] auto& Gpr(uint8_t index) const {
 		DWORD64* registers[] = {&native->Rax, &native->Rcx, &native->Rdx, &native->Rbx,
@@ -440,6 +442,10 @@ struct Context {
 	void Advance(size_t length) {
 		native->uc_mcontext->__ss.__rip += static_cast<uint64_t>(length);
 	}
+	[[nodiscard]] uint64_t Flags() const {
+		return static_cast<uint64_t>(native->uc_mcontext->__ss.__rflags);
+	}
+	void SetFlags(uint64_t flags) const { native->uc_mcontext->__ss.__rflags = flags; }
 	[[nodiscard]] auto& Gpr(uint8_t index) const {
 		auto*     state       = &native->uc_mcontext->__ss;
 		uint64_t* registers[] = {&state->__rax, &state->__rcx, &state->__rdx, &state->__rbx,
@@ -489,6 +495,12 @@ struct Context {
 	}
 	void Advance(size_t length) {
 		native->uc_mcontext.gregs[REG_RIP] += static_cast<greg_t>(length);
+	}
+	[[nodiscard]] uint64_t Flags() const {
+		return static_cast<uint64_t>(native->uc_mcontext.gregs[REG_EFL]);
+	}
+	void SetFlags(uint64_t flags) const {
+		native->uc_mcontext.gregs[REG_EFL] = static_cast<greg_t>(flags);
 	}
 	[[nodiscard]] void* Xmm(uint8_t index) const {
 		if (native->uc_mcontext.fpregs == nullptr) {
@@ -734,11 +746,79 @@ static bool TryEmulateCpuExtensions(Context& context) {
 			return false;
 		}
 		FlushCacheLine(address, operands[0].mem.segment);
+	} else if ((instruction.mnemonic == ZYDIS_MNEMONIC_MOVNTSS ||
+	            instruction.mnemonic == ZYDIS_MNEMONIC_MOVNTSD) &&
+	           operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+	           operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+		// Osprey: SSE4a's non-temporal scalar stores do not exist on Intel CPUs. Store the low 32
+		// or 64 bits of the XMM source with MOVNTI, which keeps the non-temporal hint. FS/GS
+		// operands are refused, as for CLZERO.
+		if (operands[0].mem.segment == ZYDIS_REGISTER_FS ||
+		    operands[0].mem.segment == ZYDIS_REGISTER_GS) {
+			return false;
+		}
+		const auto source = ZydisRegisterGetId(operands[1].reg.value);
+		if (ZydisRegisterGetClass(operands[1].reg.value) != ZYDIS_REGCLASS_XMM || source < 0 ||
+		    source >= 16) {
+			return false;
+		}
+		const auto* xmm = context.Xmm(static_cast<uint8_t>(source));
+		if (xmm == nullptr) {
+			return false;
+		}
+		ZydisRegisterContext registers {};
+		for (uint8_t i = 0; i < 16; ++i) {
+			const auto value                         = static_cast<uint64_t>(context.Gpr(i));
+			registers.values[ZYDIS_REGISTER_RAX + i] = value;
+			registers.values[ZYDIS_REGISTER_EAX + i] = static_cast<uint32_t>(value);
+		}
+		uint64_t address = 0;
+		if (!ZYAN_SUCCESS(ZydisCalcAbsoluteAddressEx(&instruction, &operands[0], context.Rip(),
+		                                             &registers, &address))) {
+			return false;
+		}
+		if (instruction.mnemonic == ZYDIS_MNEMONIC_MOVNTSS) {
+			int value = 0;
+			std::memcpy(&value, xmm, sizeof(value));
+			_mm_stream_si32(reinterpret_cast<int*>(address), value);
+		} else {
+			long long value = 0;
+			std::memcpy(&value, xmm, sizeof(value));
+			_mm_stream_si64(reinterpret_cast<long long*>(address), value);
+		}
 	} else {
 		return false;
 	}
 	LogFirstTrap(context, instruction.mnemonic);
 	context.Advance(instruction.length);
+	return true;
+}
+
+// Osprey: RDPRU (0F 01 FD) reads MPERF (ECX = 0) or APERF (ECX = 1) on Zen 2 and is undefined on
+// Intel CPUs. Both read the host TSC here, so code that divides APERF by MPERF sees the nominal
+// clock. Any other ECX returns 0 with CF clear, as for a register the CPU does not have.
+static bool TryEmulateReadProcessorRegister(Context& context) {
+	const auto* rip = reinterpret_cast<const uint8_t*>(context.Rip());
+	if (rip[0] != 0x0f || rip[1] != 0x01 || rip[2] != 0xfd) {
+		return false;
+	}
+	constexpr uint64_t CarryFlag = 1;
+	const auto         selector  = static_cast<uint32_t>(context.Gpr(1));
+	uint64_t           value     = 0;
+	uint64_t           flags     = context.Flags() & ~CarryFlag;
+	if (selector <= 1) {
+		uint32_t low  = 0;
+		uint32_t high = 0;
+		asm volatile("rdtsc" : "=a"(low), "=d"(high));
+		value = (static_cast<uint64_t>(high) << 32u) | low;
+		flags |= CarryFlag;
+	}
+	// 32-bit results zero the upper halves of RAX and RDX.
+	context.Gpr(0) = static_cast<uint32_t>(value);
+	context.Gpr(2) = static_cast<uint32_t>(value >> 32u);
+	context.SetFlags(flags);
+	LogFirstTrap(context, ZYDIS_MNEMONIC_RDPRU);
+	context.Advance(3);
 	return true;
 }
 
@@ -845,7 +925,7 @@ bool TryEmulate(void* native_context) {
 	Context context {static_cast<ucontext_t*>(native_context)};
 #endif
 	return TryEmulateReciprocalSquareRoot(context) || TryEmulateMonitorxMwaitx(context) ||
-	       TryEmulateSse4a(context) ||
+	       TryEmulateReadProcessorRegister(context) || TryEmulateSse4a(context) ||
 #if !defined(__APPLE__)
 	       TryEmulateShaNi(context) ||
 #endif
