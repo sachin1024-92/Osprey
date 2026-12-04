@@ -1666,6 +1666,15 @@ void RuntimeLinker::LoadProgramToMemory(Program* program) {
 	uint64_t                                   eh_frame_header_addr = 0;
 	uint64_t                                   eh_frame_header_size = 0;
 
+	// Osprey: the guest pages each LOAD segment's protection covered, so pages that two segments
+	// share can be given both protections once every segment is loaded.
+	struct LoadPages {
+		uint64_t                    begin;
+		uint64_t                    end;
+		Common::VirtualMemory::Mode mode;
+	};
+	std::vector<LoadPages> load_pages;
+
 	for (Elf64_Half i = 0; i < ehdr->e_phnum; i++) {
 		if (phdr[i].p_memsz != 0 && (phdr[i].p_type == PT_LOAD || phdr[i].p_type == PT_OS_RELRO)) {
 			uint64_t segment_addr        = phdr[i].p_vaddr + program->base_vaddr;
@@ -1697,6 +1706,12 @@ void RuntimeLinker::LoadProgramToMemory(Program* program) {
 				if (Common::VirtualMemory::IsExecute(mode)) {
 					Common::VirtualMemory::FlushInstructionCache(segment_addr, segment_memory_size);
 				}
+
+				if (phdr[i].p_type == PT_LOAD) {
+					load_pages.push_back({segment_addr & ~(GUEST_PAGE_SIZE - 1),
+					                      AlignUp(segment_addr + segment_memory_size, GUEST_PAGE_SIZE),
+					                      mode});
+				}
 			}
 		}
 
@@ -1724,6 +1739,34 @@ void RuntimeLinker::LoadProgramToMemory(Program* program) {
 		if (patch_guest_instructions && phdr[i].p_type == PT_GNU_EH_FRAME) {
 			eh_frame_header_addr = phdr[i].p_vaddr + program->base_vaddr;
 			eh_frame_header_size = phdr[i].p_memsz;
+		}
+	}
+
+	// Osprey: homebrew linked without page alignment between segments (for example .got placed
+	// right after .text) has LOAD segments that share a page. Each segment's protection replaced
+	// the previous one on that page, so the data segment took execute permission away from the
+	// code on it, and the code then faulted forever. A shared page gets every protection the
+	// segments on it ask for. Sony ELFs align their segments to pages, so nothing changes there.
+	for (size_t a = 0; a < load_pages.size(); a++) {
+		for (size_t b = a + 1; b < load_pages.size(); b++) {
+			const uint64_t begin = std::max(load_pages[a].begin, load_pages[b].begin);
+			const uint64_t end   = std::min(load_pages[a].end, load_pages[b].end);
+			if (begin >= end) {
+				continue;
+			}
+			uint32_t bits = 0;
+			for (const auto& other: load_pages) {
+				if (other.begin < end && begin < other.end) {
+					bits |= static_cast<uint32_t>(other.mode);
+				}
+			}
+			const auto mode = static_cast<Common::VirtualMemory::Mode>(bits);
+			LOGF("Shared segment pages: 0x%016" PRIx64 " size = 0x%" PRIx64 " mode = %s\n", begin,
+			     end - begin, magic_enum::enum_name(mode));
+			Libs::LibKernel::Memory::SetProgramMemoryProtection(begin, end - begin, mode);
+			if (Common::VirtualMemory::IsExecute(mode)) {
+				Common::VirtualMemory::FlushInstructionCache(begin, end - begin);
+			}
 		}
 	}
 
