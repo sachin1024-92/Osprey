@@ -530,12 +530,22 @@ bool GuestGpu::Process(Submission& submission) {
 		case SubmissionType::SuspendPoint:
 			// Age caches at the frame boundary, not once per command list.
 			m_renderer.RunGarbageCollector();
+			m_suspend_since_flip = true;
+			m_flip_gc_pending    = false;
 			cp.BufferFlush();
 			cp.Reset();
 			// Like completion labels, the point has executed once the CP has submitted every
 			// packet before it, without waiting for the host GPU.
 			m_suspend_point_ready.release();
 			break;
+	}
+
+	// Without suspend points (Invincible VS has almost none) the caches never aged, so nothing
+	// was ever freed and the GPU ran out of memory. A flip then marks the frame boundary, and
+	// the caches age once the command list holding it is done.
+	if (m_flip_gc_pending && complete && submission.type != SubmissionType::SuspendPoint) {
+		m_flip_gc_pending = false;
+		m_renderer.RunGarbageCollector();
 	}
 
 	return complete;
@@ -1081,6 +1091,7 @@ void CommandProcessor::Flip(int handle, int index, int flip_mode, int64_t flip_a
 	}
 	m_renderer.GetOcclusionQueries().Publish();
 
+	NoteFlipForGc();
 	auto& command = CurrentBuffer();
 	auto  request = Sync::PrepareVideoOutFlip(command, handle, index, flip_mode, flip_arg);
 	GetScheduler().DeferPriorityOperation(
@@ -1088,7 +1099,16 @@ void CommandProcessor::Flip(int handle, int index, int flip_mode, int64_t flip_a
 	GetScheduler().Flush();
 }
 
+void CommandProcessor::NoteFlipForGc() {
+	auto& gpu = m_renderer.GetGpu();
+	if (!gpu.m_suspend_since_flip) {
+		gpu.m_flip_gc_pending = true;
+	}
+	gpu.m_suspend_since_flip = false;
+}
+
 void CommandProcessor::PrepareCpuFlip(uint64_t request_id) {
+	NoteFlipForGc();
 	auto& command = CurrentBuffer();
 	m_renderer.GetVideoOut().PrepareFlip(request_id, command);
 	GetScheduler().DeferPriorityOperation(

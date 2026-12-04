@@ -88,6 +88,9 @@ private:
 	std::array<std::unique_ptr<CommandProcessor>, ComputeQueueCount> m_compute_cp;
 
 	std::atomic_int m_done_num = 0;
+	// Games that never reach a suspend point age the caches once per flip instead (GPU thread).
+	bool            m_suspend_since_flip = false;
+	bool            m_flip_gc_pending    = false;
 	std::jthread    m_thread;
 
 	friend class CommandProcessor;
