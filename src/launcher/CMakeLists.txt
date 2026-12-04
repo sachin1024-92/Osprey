@@ -1,3 +1,4 @@
+# Changed in Osprey, a fork of KytyPS5, in December 2026. The git history lists each change.
 
 find_package(Qt6 6.8 COMPONENTS Concurrent Network Widgets REQUIRED)
 add_subdirectory("${KYTY_SOURCE_DIR}/updater" "${CMAKE_CURRENT_BINARY_DIR}/updater")

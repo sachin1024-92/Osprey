@@ -1,9 +1,10 @@
 # Osprey
 
-Osprey is our PlayStation 5 emulator for Windows. On day one it is a fork of
+Osprey is a PlayStation 5 emulator for Windows, forked from
 [KytyPS5](https://github.com/KytyPS5/KytyPS5) at tag `KytyPS5-2026-12-04-d3e3251`
-(commit `d3e3251`), so it runs exactly what that KytyPS5 build runs. Features from
-AnyPS5, SharpEmu and RPCSX get merged in step by step (see Roadmap).
+(commit `d3e3251`). The KytyPS5 team and its contributors wrote nearly all of it; see
+[README.md](README.md) for the credits. Ideas from AnyPS5, SharpEmu and RPCSX are planned
+(see Roadmap).
 
 Osprey is not affiliated with Sony Interactive Entertainment, KytyPS5, AnyPS5,
 SharpEmu or RPCSX. "PlayStation" and "PS5" are trademarks of Sony Interactive
@@ -40,8 +41,10 @@ Entertainment.
   games render for a 1080p output instead of 4K; and a render-target fix for Wytchwood.
 - No automatic updates. KytyPS5's updater only runs in official KytyPS5 builds,
   so Osprey never downloads anything on its own.
-- `scripts/osprey/Build-Osprey.ps1` sets up the Windows toolchain from a clean PC
-  and builds everything. While a step runs it writes a heartbeat to `build-status.txt`
+- `scripts/osprey/Build-Osprey.ps1` (or `Build-Osprey.cmd` beside it) sets up the Windows
+  toolchain from a clean PC and builds everything. Inside a clone it builds that clone and
+  installs to `out\bin`; run on its own next to `0001-Osprey-day-one-fork-of-KytyPS5.patch`, it
+  builds KytyPS5 at the pinned tag plus that patch. While a step runs it writes a heartbeat to `build-status.txt`
   every 30 seconds (Ninja's `[done/total]` counter while compiling) and a `STALLED?`
   line when a step prints nothing for 5 minutes.
 
@@ -78,20 +81,22 @@ and `sce_sys`. It does not decrypt PKG files, firmware or keys.
 
 ## Status
 
-Same compatibility as KytyPS5 `d3e3251` for commercial games: the KytyPS5
-compatibility site lists 327 of 518 tested games reaching gameplay.
+Same compatibility as KytyPS5 `d3e3251` for commercial games; see the
+[KytyPS5 compatibility list](https://kytyps5.github.io/compatibility). Osprey has not yet been
+tested with a game dumped from a console.
 
 Homebrew: SharpEmu's demo (a small Breakout game, `SEMU00001`) is playable at about
-58 fps on an RTX 5060 Laptop GPU, with keyboard input (J = Cross, arrow keys = D-pad).
-KytyPS5 `d3e3251` refuses to load it.
+60 fps on an RTX 5060 Laptop GPU, started from the launcher, with keyboard input
+(J = Cross, arrow keys = D-pad). KytyPS5 `d3e3251` refuses to load it.
 
 ## Roadmap
 
 1. Sync with KytyPS5 upstream monthly and keep the `ctest` suite green.
 2. AnyPS5 PRX libraries: port function bodies behind KytyPS5's NID registry,
    starting with the NIDs logged as "Unresolved import stub".
-3. AnyPS5's AMD-only instruction lowering (`--to-intel`): this matters on Intel
-   CPUs such as the Core Ultra 9 275HX. KytyPS5 already patches CLZERO.
+3. The rest of the AMD-only instructions on Intel CPUs (AnyPS5's `--to-intel` list): the
+   precision of the older RCPPS and RSQRTPS forms, VRCPPS, and the 256-bit and scalar forms.
+   MOVNTSS, MOVNTSD and RDPRU are done.
 4. Shader recompiler: run AnyPS5's RDNA2-to-SPIR-V recompiler beside KytyPS5's
    and gate both with SPIRV-Tools validation.
 5. SharpEmu fixes, rewritten in C++: AGC packet handling, tessellation and ray

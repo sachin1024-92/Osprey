@@ -1,3 +1,4 @@
+// Changed in Osprey, a fork of KytyPS5, in December 2026. The git history lists each change.
 #ifndef GAME_VIEWS_H
 #define GAME_VIEWS_H
 

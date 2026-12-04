@@ -1,3 +1,4 @@
+// Changed in Osprey, a fork of KytyPS5, in December 2026. The git history lists each change.
 #include "graphics/presentation/videoOut.h"
 
 #include "common/abi.h"

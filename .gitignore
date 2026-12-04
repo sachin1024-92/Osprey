@@ -7,3 +7,5 @@ _Build/
 cmake-build-debug/
 _PipelineCache/
 CMakeUserPresets.json
+# Osprey: what scripts/osprey/Build-Osprey.ps1 builds and installs inside a clone
+/out/

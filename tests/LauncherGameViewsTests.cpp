@@ -1,3 +1,4 @@
+// Changed in Osprey, a fork of KytyPS5, in December 2026. The git history lists each change.
 #include "gameViews.h"
 #include "launcherTheme.h"
 #include "ui_configuration_list_widget.h"

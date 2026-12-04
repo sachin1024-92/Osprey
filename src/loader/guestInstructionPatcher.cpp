@@ -1,3 +1,4 @@
+// Changed in Osprey, a fork of KytyPS5, in December 2026. The git history lists each change.
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

@@ -1,3 +1,4 @@
+// Changed in Osprey, a fork of KytyPS5, in December 2026. The git history lists each change.
 #include "common/archive.h"
 #include "common/common.h"
 #include "common/file.h"

@@ -1,21 +1,25 @@
 <#
 .SYNOPSIS
-  Builds Osprey, a GPL-2.0-only fork of KytyPS5, on Windows. Also installs the official AnyPS5 v0.1.5 release.
+  Builds Osprey, a GPL-2.0-only fork of KytyPS5, on Windows.
 
 .DESCRIPTION
   1. Installs Git, Python 3.12 and Visual Studio 2022 Build Tools (C++ workload, Clang, CMake and Ninja) with
      winget, if missing.
   2. Downloads glslang 16.7.0, aqtinstall 3.3.0 and Qt 6.10.3 (msvc2022_64). Every download with a published
      SHA-256 is checked against it.
-  3. Installs the official AnyPS5 v0.1.5 Windows release and fetches the RPCSX source for reference.
-  4. Clones KytyPS5 at tag KytyPS5-2026-12-04-d3e3251 with its submodules and applies the Osprey patch.
+  3. Only with -OtherEmulators, or when run on its own: installs the official AnyPS5 v0.1.5 Windows release
+     and fetches the RPCSX source for reference.
+  4. Gets the source. Inside a clone of the Osprey repository (this script in scripts\osprey\), it builds
+     that clone and fetches its submodules. Run on its own, it clones KytyPS5 at tag
+     KytyPS5-2026-12-04-d3e3251 and applies 0001-Osprey-day-one-fork-of-KytyPS5.patch from its folder.
   5. Configures, builds and installs Osprey with clang-cl and Ninja, then adds an "Osprey" desktop shortcut.
 
-  Progress is written to build-status.txt next to this script, and command output to logs\*.txt.
+  Inside a clone, Osprey is installed in out\bin, with progress in out\build-status.txt and command
+  output in out\logs. Run on its own, the same files go to "PS5 Emulators\Osprey" in your user folder.
 
 .NOTES
-  Run it from PowerShell:
-    powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\PS5 Emulators\Osprey\Build-Osprey.ps1"
+  Double-click Build-Osprey.cmd, or run it from PowerShell:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\osprey\Build-Osprey.ps1
   It asks for administrator rights only while Git, Python or Visual Studio Build Tools still need installing.
   Safe to run again: finished steps are skipped.
 #>
@@ -23,7 +27,11 @@ param(
     [string]$Root = (Join-Path $env:USERPROFILE 'PS5 Emulators'),
     [string]$Work = 'C:\osp',
     # Also build virtual_memory_allocation_tests and run its CPU instruction cases.
-    [switch]$Tests
+    [switch]$Tests,
+    # Also install the official AnyPS5 release and the RPCSX source next to Osprey.
+    [switch]$OtherEmulators,
+    # Leave the desktop alone: no "Osprey" shortcut.
+    [switch]$NoShortcut
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,7 +58,16 @@ function Test-ToolsMissing {
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if ((Test-ToolsMissing) -and -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host 'Build tools are missing: continuing in an administrator window.' -ForegroundColor Yellow
-    $argList = "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$PSCommandPath`" -Root `"$Root`" -Work `"$Work`""
+    # Pass on exactly the parameters this run was given.
+    $argList = "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$PSCommandPath`""
+    foreach ($name in $PSBoundParameters.Keys) {
+        $value = $PSBoundParameters[$name]
+        if ($value -is [System.Management.Automation.SwitchParameter]) {
+            if ($value.IsPresent) { $argList += " -$name" }
+        } else {
+            $argList += " -$name `"$value`""
+        }
+    }
     Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList
     return
 }
@@ -71,23 +88,41 @@ if ([Osprey.ConsoleMode]::GetConsoleMode($consoleIn, [ref]$consoleMode)) {
 }
 
 # --- Layout -----------------------------------------------------------------------------------------
-# Sources, build tree and toolchain live under a short path without spaces ($Work): deep CMake/Ninja
-# paths under a user folder can pass Windows' 260-character limit.
-$Osprey    = Join-Path $Root 'Osprey'
+# The build tree and toolchain live under a short path without spaces ($Work): deep CMake/Ninja paths
+# under a user folder can pass Windows' 260-character limit.
+# Inside a clone of Osprey this script is scripts\osprey\Build-Osprey.ps1, and the clone is the source.
+$RepoRoot   = $null
+$scriptsDir = Split-Path -Parent $PSScriptRoot
+if ($scriptsDir) { $RepoRoot = Split-Path -Parent $scriptsDir }
+$InRepo = ([bool]$RepoRoot -and (Test-Path -LiteralPath (Join-Path $RepoRoot '.git')) -and
+           (Test-Path -LiteralPath (Join-Path $RepoRoot 'OSPREY.md')))
+$installOthers = $OtherEmulators -or -not $InRepo
+
+if ($InRepo -and -not $PSBoundParameters.ContainsKey('Root')) {
+    $Osprey = Join-Path $RepoRoot 'out'
+} else {
+    $Osprey = Join-Path $Root 'Osprey'
+}
 $Downloads = Join-Path $Root '_downloads'
 $Logs      = Join-Path $Osprey 'logs'
 $Status    = Join-Path $Osprey 'build-status.txt'
 $Patch     = Join-Path $Osprey '0001-Osprey-day-one-fork-of-KytyPS5.patch'
 $Install   = Join-Path $Osprey 'bin'
 $Toolchain = Join-Path $Work 'toolchain'
-$Src       = Join-Path $Work 'src'
-$Build     = Join-Path $Work 'build'
+if ($InRepo) {
+    $Src   = $RepoRoot
+    $Build = Join-Path $Work 'build-checkout'
+} else {
+    $Src   = Join-Path $Work 'src'
+    $Build = Join-Path $Work 'build'
+}
 
 $UpstreamRepo = 'https://github.com/KytyPS5/KytyPS5.git'
 $UpstreamTag  = 'KytyPS5-2026-12-04-d3e3251'
 $QtVersion    = '6.10.3'
 
-New-Item -ItemType Directory -Force -Path $Osprey, $Downloads, $Logs, $Work, $Toolchain | Out-Null
+New-Item -ItemType Directory -Force -Path $Osprey, $Logs, $Work, $Toolchain | Out-Null
+if ($installOthers) { New-Item -ItemType Directory -Force -Path $Downloads | Out-Null }
 
 # Keep Windows from going to sleep while this script runs (the screen may still turn off).
 # Closing the laptop lid can still put it to sleep, depending on the power settings.
@@ -205,7 +240,11 @@ try {
 
 try {
     Set-Content -LiteralPath $Status -Value ('{0:yyyy-MM-dd HH:mm:ss}  START Osprey build' -f (Get-Date))
-    if (-not (Test-Path -LiteralPath $Patch)) { throw "Osprey patch not found: $Patch" }
+    if ($InRepo) {
+        Step "Source: the Osprey clone in $Src"
+    } elseif (-not (Test-Path -LiteralPath $Patch)) {
+        throw "Osprey patch not found: $Patch (or run the copy of this script inside a clone of the Osprey repository)"
+    }
 
     # --- 1. Git and Visual Studio Build Tools ---------------------------------------------------------
     $winget = Get-Command winget -ErrorAction SilentlyContinue
@@ -269,46 +308,52 @@ try {
     Step "Qt: $qtPrefix"
 
     # --- 3. Official AnyPS5 release, RPCSX source -------------------------------------------------------
-    $any = Join-Path $Root 'AnyPS5'
-    New-Item -ItemType Directory -Force -Path $any | Out-Null
-    $anyBase = 'https://github.com/boykopovar/AnyPS5/releases/download/v0.1.5'
-    $prxZip  = Join-Path $Downloads 'prx-windows-v0.1.5.zip'
-    Get-VerifiedFile "$anyBase/prx-windows-v0.1.5.zip" $prxZip 'd026931807f977d9ce21d07bcecd8dd229e652ec849414ac69cefcab4cc96a57'
-    Get-VerifiedFile "$anyBase/relinker-v0.1.5.exe" (Join-Path $any 'relinker-v0.1.5.exe') '541fa50fb7255be93111b72ebe5c320f3ccb936905f8f522914f233177ca17e7'
-    Get-VerifiedFile "$anyBase/USAGE.md" (Join-Path $any 'USAGE.md') '68fbb88e184acf41dc36003e7e140d05dce1d6bf98fcaaa6e58acb7a7d36e3dd'
-    Get-VerifiedFile "$anyBase/INPUT_MAPPING.md" (Join-Path $any 'INPUT_MAPPING.md') '33dee7935a5494f946ed029498621d6aabd92e08b970637a4e1a3606d2a49d38'
-    if (-not (Test-Path -LiteralPath (Join-Path $any 'libs'))) {
-        Step 'Extracting AnyPS5 PRX libraries'
-        Expand-Archive -LiteralPath $prxZip -DestinationPath $any -Force
-    }
+    if ($installOthers) {
+        $any = Join-Path $Root 'AnyPS5'
+        New-Item -ItemType Directory -Force -Path $any | Out-Null
+        $anyBase = 'https://github.com/boykopovar/AnyPS5/releases/download/v0.1.5'
+        $prxZip  = Join-Path $Downloads 'prx-windows-v0.1.5.zip'
+        Get-VerifiedFile "$anyBase/prx-windows-v0.1.5.zip" $prxZip 'd026931807f977d9ce21d07bcecd8dd229e652ec849414ac69cefcab4cc96a57'
+        Get-VerifiedFile "$anyBase/relinker-v0.1.5.exe" (Join-Path $any 'relinker-v0.1.5.exe') '541fa50fb7255be93111b72ebe5c320f3ccb936905f8f522914f233177ca17e7'
+        Get-VerifiedFile "$anyBase/USAGE.md" (Join-Path $any 'USAGE.md') '68fbb88e184acf41dc36003e7e140d05dce1d6bf98fcaaa6e58acb7a7d36e3dd'
+        Get-VerifiedFile "$anyBase/INPUT_MAPPING.md" (Join-Path $any 'INPUT_MAPPING.md') '33dee7935a5494f946ed029498621d6aabd92e08b970637a4e1a3606d2a49d38'
+        if (-not (Test-Path -LiteralPath (Join-Path $any 'libs'))) {
+            Step 'Extracting AnyPS5 PRX libraries'
+            Expand-Archive -LiteralPath $prxZip -DestinationPath $any -Force
+        }
 
-    $rpcsx = Join-Path $Root 'RPCSX'
-    if (-not (Test-Path -LiteralPath $rpcsx)) {
-        try {
-            Step 'Downloading RPCSX source (reference only: RPCSX runs on Linux or WSL2, not natively on Windows)'
-            $rpcsxZip = Join-Path $Downloads 'rpcsx-master-source.zip'
-            Invoke-WebRequest -Uri 'https://github.com/RPCSX/rpcsx/archive/refs/heads/master.zip' -OutFile $rpcsxZip -UseBasicParsing
-            Expand-Archive -LiteralPath $rpcsxZip -DestinationPath $rpcsx -Force
-        } catch {
-            Step "RPCSX source skipped: $($_.Exception.Message)"
+        $rpcsx = Join-Path $Root 'RPCSX'
+        if (-not (Test-Path -LiteralPath $rpcsx)) {
+            try {
+                Step 'Downloading RPCSX source (reference only: RPCSX runs on Linux or WSL2, not natively on Windows)'
+                $rpcsxZip = Join-Path $Downloads 'rpcsx-master-source.zip'
+                Invoke-WebRequest -Uri 'https://github.com/RPCSX/rpcsx/archive/refs/heads/master.zip' -OutFile $rpcsxZip -UseBasicParsing
+                Expand-Archive -LiteralPath $rpcsxZip -DestinationPath $rpcsx -Force
+            } catch {
+                Step "RPCSX source skipped: $($_.Exception.Message)"
+            }
         }
     }
 
-    # --- 4. Osprey source: KytyPS5 at the pinned tag + the Osprey patch --------------------------------
-    if (-not (Test-Path -LiteralPath (Join-Path $Src '.git'))) {
+    # --- 4. Osprey source: this clone, or KytyPS5 at the pinned tag + the Osprey patch -----------------
+    if ($InRepo) {
+        Invoke-Logged 'Fetch the submodules' $git "-C `"$Src`" -c core.longpaths=true submodule update --init --recursive --jobs 8"
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $Src '.git'))) {
         Invoke-Logged "Clone KytyPS5 $UpstreamTag with submodules" $git `
             "-c core.longpaths=true clone -c core.autocrlf=false -c core.longpaths=true --depth 1 --branch $UpstreamTag --recurse-submodules --shallow-submodules --jobs 8 $UpstreamRepo `"$Src`""
     }
     # Re-apply the patch whenever its file changed since the last run, starting from the upstream tag.
-    $patchHash   = (Get-FileHash -LiteralPath $Patch -Algorithm SHA256).Hash
-    $stampFile   = Join-Path $Src '.osprey-patch.sha256'
-    $appliedHash = ''
-    if (Test-Path -LiteralPath $stampFile) { $appliedHash = (Get-Content -LiteralPath $stampFile -Raw).Trim() }
-    if ($appliedHash -ne $patchHash) {
-        if (Test-Path -LiteralPath (Join-Path $Src '.git\rebase-apply')) { & $git -C $Src am --abort }
-        Invoke-Logged 'Reset the source to the upstream tag' $git "-C `"$Src`" reset --hard $UpstreamTag"
-        Invoke-Logged 'Apply the Osprey patch' $git "-C `"$Src`" -c user.name=Osprey -c user.email=osprey@localhost am `"$Patch`""
-        Set-Content -LiteralPath $stampFile -Value $patchHash
+    if (-not $InRepo) {
+        $patchHash   = (Get-FileHash -LiteralPath $Patch -Algorithm SHA256).Hash
+        $stampFile   = Join-Path $Src '.osprey-patch.sha256'
+        $appliedHash = ''
+        if (Test-Path -LiteralPath $stampFile) { $appliedHash = (Get-Content -LiteralPath $stampFile -Raw).Trim() }
+        if ($appliedHash -ne $patchHash) {
+            if (Test-Path -LiteralPath (Join-Path $Src '.git\rebase-apply')) { & $git -C $Src am --abort }
+            Invoke-Logged 'Reset the source to the upstream tag' $git "-C `"$Src`" reset --hard $UpstreamTag"
+            Invoke-Logged 'Apply the Osprey patch' $git "-C `"$Src`" -c user.name=Osprey -c user.email=osprey@localhost am `"$Patch`""
+            Set-Content -LiteralPath $stampFile -Value $patchHash
+        }
     }
 
     # --- 5. Configure, build, install --------------------------------------------------------------------
@@ -354,12 +399,14 @@ try {
     $emulator = Join-Path $Install 'kyty_emulator.exe'
     foreach ($f in $launcher, $emulator) { if (-not (Test-Path -LiteralPath $f)) { throw "The build finished but $f is missing" } }
 
-    $shell    = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Osprey.lnk'))
-    $shortcut.TargetPath       = $launcher
-    $shortcut.WorkingDirectory = $Install
-    $shortcut.Description      = 'Osprey: PS5 emulator based on KytyPS5'
-    $shortcut.Save()
+    if (-not $NoShortcut) {
+        $shell    = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Osprey.lnk'))
+        $shortcut.TargetPath       = $launcher
+        $shortcut.WorkingDirectory = $Install
+        $shortcut.Description      = 'Osprey: PS5 emulator based on KytyPS5'
+        $shortcut.Save()
+    }
 
     if ($Tests) {
         Invoke-Logged "Build the CPU instruction tests ($jobs jobs)" $cmake "--build `"$Build`" --target virtual_memory_allocation_tests --parallel $jobs"
@@ -373,7 +420,7 @@ try {
 catch {
     Step "FAILED  $($_.Exception.Message)"
     Write-Host $_.ScriptStackTrace -ForegroundColor Red
-    Write-Host 'Run Build-Osprey.cmd again to continue: finished steps are skipped.' -ForegroundColor Yellow
+    Write-Host 'Run Build-Osprey.cmd (or this script) again to continue: finished steps are skipped.' -ForegroundColor Yellow
 }
 finally {
     [void][Osprey.Power]::SetThreadExecutionState([uint32]2147483648)   # ES_CONTINUOUS: allow sleep again

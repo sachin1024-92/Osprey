@@ -1,3 +1,4 @@
+// Changed in Osprey, a fork of KytyPS5, in December 2026. The git history lists each change.
 #ifndef EMULATOR_INCLUDE_EMULATOR_GRAPHICS_GRAPHICSRUN_H_
 #define EMULATOR_INCLUDE_EMULATOR_GRAPHICS_GRAPHICSRUN_H_
 
