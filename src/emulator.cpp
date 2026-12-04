@@ -86,6 +86,11 @@ static void MountSandboxDirs() {
 	MountOrCreateDir("_DownloadData/" + title_id, "/download0");
 	MountOrCreateDir("_TempData/" + title_id, "/temp0");
 	MountOrCreateDir("_TempData/" + title_id, "/temp");
+	// _Override/<title>/ holds replacements for the game's own files (see SetAppOverride).
+	if (std::error_code ec; std::filesystem::is_directory("_Override/" + title_id, ec)) {
+		Libs::LibKernel::FileSystem::SetAppOverride(std::filesystem::absolute("_Override/" + title_id));
+		Log::WriteToConsoleAndLog(fmt::format("Game files from _Override/{} replace the game's own.\n", title_id));
+	}
 
 	// KYTY_MOUNTS adds host folders as guest paths, for example
 	// "/data=/home/user/ps5-data;/mnt/usb0=/media/usb". A missing folder is created.

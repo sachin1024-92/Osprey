@@ -103,6 +103,7 @@ private:
 };
 
 static MountPoints*     g_mount_points = nullptr;
+static std::filesystem::path g_app_override;
 static FileDescriptors* g_files        = nullptr;
 
 static bool IsRandomDevice(const std::string& path) {
@@ -394,6 +395,17 @@ std::filesystem::path MountPoints::ResolvePath(std::string_view mounted_name, bo
 		}
 
 		const auto native_rel_path = Common::PathFromUtf8(rel_path);
+#if KYTY_PLATFORM != KYTY_PLATFORM_WINDOWS
+		if (!g_app_override.empty() && !rel_path.empty() &&
+		    (p.point == "/app0" || p.point == "/app0/" || p.point == "/hostapp" ||
+		     p.point == "/hostapp/")) {
+			std::error_code ec;
+			const auto      replacement = ResolvePathIgnoringCase(g_app_override / native_rel_path);
+			if (std::filesystem::is_regular_file(replacement, ec)) {
+				return replacement;
+			}
+		}
+#endif
 		if (Common::IsArchivePath(p.dir)) {
 			return p.dir / native_rel_path;
 		}
@@ -440,6 +452,10 @@ void Mount(const std::filesystem::path& folder, const std::string& point, bool r
 void Umount(const std::string& folder_or_point) {
 
 	g_mount_points->Umount(folder_or_point);
+}
+
+void SetAppOverride(const std::filesystem::path& folder) {
+	g_app_override = folder;
 }
 
 std::filesystem::path GetRealFilename(const std::string& mounted_file_name) {
