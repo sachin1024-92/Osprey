@@ -23,6 +23,7 @@
 #include "loader/gamePatch.h"
 #include "loader/guestInstructionPatcher.h"
 #include "loader/symbolDatabase.h"
+#include "loader/systemContent.h"
 #include "loader/x64InstructionEmulator.h"
 
 #include <algorithm>
@@ -34,6 +35,7 @@
 #include <fmt/format.h>
 #include <magic_enum.hpp>
 #include <memory>
+#include <set>
 #include <vector>
 
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
@@ -1291,7 +1293,9 @@ void RuntimeLinker::Execute(const std::filesystem::path& game_patch) {
 	// The runtime automatically loads libc; other PRXs are requested by the application.
 	const auto libc_path = Libs::LibKernel::FileSystem::GetRealFilename("/app0/sce_module/libc.prx");
 	auto* libc = Common::File::IsFileExisting(libc_path) ? LoadProgram(libc_path) : nullptr;
+	LoadSystemModules();
 	RelocateAll();
+	PrintImportPaths();
 
 	if (!game_patch.empty()) {
 		if (!GamePatch::Apply(game_patch, m_programs.empty() ? nullptr : m_programs.front(),
@@ -1303,6 +1307,12 @@ void RuntimeLinker::Execute(const std::filesystem::path& game_patch) {
 	Common::WriteFpEnv(Common::GuestFpEnv);
 	if (libc != nullptr && libc->dynamic_info->init_vaddr != 0) {
 		StartModule(libc, 0, nullptr, nullptr);
+	}
+	// Osprey: system libraries from sys_modules start before the game, as on the console.
+	for (auto* p: std::vector<Program*>(m_programs)) {
+		if (p->lle_system_module && p->dynamic_info->init_vaddr != 0) {
+			StartModule(p, 0, nullptr, nullptr);
+		}
 	}
 
 	LOGF_COLOR(Log::Color::BrightYellow, "---\n--- Execute: %s\n---\n", "Main");
@@ -1350,6 +1360,8 @@ void RuntimeLinker::Clear() {
 	g_tls_main_program  = nullptr;
 	g_desired_base_addr = SYSTEM_RESERVED + CODE_BASE_OFFSET;
 	m_symbols.reset();
+	m_import_paths.clear();
+	m_track_import_paths = false;
 }
 
 void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* program,
@@ -1370,8 +1382,26 @@ void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* p
 	if (ids.size() == 1 && name.size() == 11) {
 		// Osprey: standard-ELF homebrew imports bare NIDs, without library or module ids. Bind each
 		// one to the HLE library that exports that NID.
-		if (const auto* rec = m_symbols->FindByNid(name, type); rec != nullptr) {
+		const auto* rec = m_symbols->FindByNid(name, type);
+		if (rec != nullptr) {
 			*out_info = *rec;
+		}
+		if (m_track_import_paths && !program->lle_system_module) {
+			// HLE names read NID[library][module][type].
+			std::string library = "(bare NIDs)";
+			if (rec != nullptr) {
+				const auto open  = rec->name.find('[');
+				const auto close = rec->name.find(']', open);
+				if (open != std::string::npos && close != std::string::npos) {
+					library = rec->name.substr(open + 1, close - open - 1);
+				}
+			}
+			auto& paths = m_import_paths[library];
+			if (rec != nullptr) {
+				++paths.hle;
+			} else {
+				++paths.stub;
+			}
 		}
 		return;
 	}
@@ -1384,9 +1414,27 @@ void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* p
 	const ModuleId*  m = FindModule(*program, ids.at(2));
 	EXIT_IF(l == nullptr || m == nullptr);
 
+	enum class Source { Lle, Hle, Module };
+	Source         source   = Source::Hle;
+	const Program* provider = nullptr;
 	auto find = [&](const SymbolResolve& key) {
+		// Osprey: a system library loaded from sys_modules serves its imports before HLE.
+		for (auto* p: m_programs) {
+			if (p->lle_system_module) {
+				if (const auto* rec = p->export_symbols->Find(key); rec != nullptr) {
+					*out_info = *rec;
+					if (bind_self != nullptr) {
+						*bind_self = (p == program);
+					}
+					source   = Source::Lle;
+					provider = p;
+					return true;
+				}
+			}
+		}
 		if (const auto* rec = m_symbols->Find(key); rec != nullptr) {
 			*out_info = *rec;
+			source    = Source::Hle;
 			return true;
 		}
 		for (auto* p: m_programs) {
@@ -1395,6 +1443,7 @@ void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* p
 				if (bind_self != nullptr) {
 					*bind_self = (p == program);
 				}
+				source = Source::Module;
 				return true;
 			}
 		}
@@ -1404,10 +1453,132 @@ void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* p
 	const SymbolResolve sr {ids.at(0), l->name, m->name, type};
 	// libc exports the LibcInternal functions under the same NIDs; it serves a LibcInternal import
 	// nothing else exports.
-	if (find(sr) || (l->name == "libSceLibcInternal" && find({sr.name, "libc", "libc", type}))) {
+	const bool found =
+	    find(sr) || (l->name == "libSceLibcInternal" && find({sr.name, "libc", "libc", type}));
+	if (m_track_import_paths && !program->lle_system_module) {
+		auto& paths = m_import_paths[l->name];
+		if (!found) {
+			++paths.stub;
+		} else if (source == Source::Lle) {
+			++paths.lle;
+			paths.lle_file = Common::PathToString(provider->file_name);
+			LOGF("sys_modules: %s -> LLE %s\n", name.c_str(), paths.lle_file.c_str());
+		} else if (source == Source::Hle) {
+			++paths.hle;
+		} else {
+			++paths.module;
+		}
+	}
+	if (found) {
 		return;
 	}
 	out_info->name = SymbolDatabase::GenerateName(sr);
+}
+
+namespace {
+
+// Osprey: system libraries that are plain CPU code, so a copy dumped from the user's own console
+// can run in place of HLE. Libraries that drive the GPU, video output, audio output, input,
+// storage, the network or PSN stay HLE-only.
+bool IsSysModuleAllowed(std::string_view module) {
+	static constexpr std::string_view Allowed[] = {
+	    "libSceNgs2",       "libSceUlt",       "libSceLibcInternal", "libSceJson",
+	    "libSceJson2",      "libSceRtc",       "libSceFont",         "libSceFontFt",
+	    "libSceFreeTypeOt", "libSceFreeType",
+	};
+	return std::find(std::begin(Allowed), std::end(Allowed), module) != std::end(Allowed) ||
+	       module.starts_with("libSceAudiodecCpu");
+}
+
+} // namespace
+
+void RuntimeLinker::LoadSystemModules() {
+	const auto root = Config::GetSysModulesDir();
+	if (root.empty()) {
+		return;
+	}
+	m_track_import_paths = true;
+
+	std::string title_id;
+	Loader::SystemContentParamSfoGetString("TITLE_ID", &title_id);
+	std::vector<std::filesystem::path> folders;
+	if (!title_id.empty()) {
+		folders.push_back(root / title_id);
+	}
+	folders.push_back(root);
+
+	Log::WriteToConsoleAndLog(fmt::format("sys_modules: on, folder {}{}\n",
+	                                      Common::PathToString(root),
+	                                      title_id.empty() ? "" : " (per-title folder " +
+	                                                                  title_id + " first)"));
+
+	// Load what the programs import, then what those libraries import, until nothing new.
+	std::set<std::string> seen;
+	for (bool loaded_any = true; loaded_any;) {
+		loaded_any = false;
+		std::vector<std::string> wanted;
+		for (const auto* p: m_programs) {
+			for (const auto& module: p->dynamic_info->import_modules) {
+				if (seen.insert(module.name).second) {
+					wanted.push_back(module.name);
+				}
+			}
+		}
+		for (const auto& module: wanted) {
+			if (!IsSysModuleAllowed(module)) {
+				continue;
+			}
+			std::filesystem::path found;
+			bool                  per_title = false;
+			for (size_t i = 0; i < folders.size() && found.empty(); i++) {
+				for (const char* extension: {".sprx", ".prx"}) {
+					auto candidate = folders[i] / (module + extension);
+					if (Common::File::IsFileExisting(candidate)) {
+						found     = std::move(candidate);
+						per_title = !title_id.empty() && i == 0;
+						break;
+					}
+				}
+			}
+			if (found.empty()) {
+				Log::WriteToConsoleAndLog(
+				    fmt::format("sys_modules: {} -> HLE (no dumped copy found)\n", module));
+				continue;
+			}
+			auto* program              = LoadProgram(found);
+			program->lle_system_module = true;
+			// Missing imports of a system library fall back to stubs instead of stopping the game.
+			program->fail_if_global_not_resolved = false;
+			loaded_any                           = true;
+			Log::WriteToConsoleAndLog(fmt::format("sys_modules: {} -> LLE {} ({})\n", module,
+			                                      Common::PathToString(found),
+			                                      per_title ? "per-title" : "global"));
+		}
+	}
+}
+
+void RuntimeLinker::PrintImportPaths() {
+	if (!m_track_import_paths) {
+		return;
+	}
+	std::string text = "sys_modules: imports bound per library (relocations):\n";
+	for (const auto& [library, paths]: m_import_paths) {
+		text += fmt::format("  {}:", library);
+		if (paths.lle != 0) {
+			text += fmt::format(" LLE {} from {};", paths.lle, paths.lle_file);
+		}
+		if (paths.hle != 0) {
+			text += fmt::format(" HLE {};", paths.hle);
+		}
+		if (paths.module != 0) {
+			text += fmt::format(" game module {};", paths.module);
+		}
+		if (paths.stub != 0) {
+			text += fmt::format(" stub {};", paths.stub);
+		}
+		text.back() = '\n';
+	}
+	Log::WriteToConsoleAndLog(text);
 }
 
 uint64_t RuntimeLinker::ReadFromElf(Program* program, uint64_t vaddr) {

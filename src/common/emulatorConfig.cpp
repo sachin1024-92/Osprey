@@ -277,6 +277,10 @@ bool SkipNoticeScreen() {
 	return g_config->skip_notice_screen;
 }
 
+std::filesystem::path GetSysModulesDir() {
+	return g_config->sys_modules_dir;
+}
+
 const std::string& GetLaunchActivity() {
 	return g_config->launch_activity;
 }

@@ -112,6 +112,9 @@ struct ConfigOptions {
 	bool                   perf_overlay_enabled            = false;
 	bool                   playgo_hack_enabled         = false;
 	bool                   skip_notice_screen          = false;
+	// Osprey: folder of system libraries dumped from the user's own console. Empty leaves every
+	// system library to HLE.
+	std::filesystem::path  sys_modules_dir;
 	std::string            launch_activity;
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 	bool red_zone_protection_enabled = false;
@@ -194,6 +197,8 @@ bool TrophyEnabled();
 uint32_t GetTrophyDurationSeconds();
 bool PlayGoHackEnabled();
 bool SkipNoticeScreen();
+// Osprey: root of the optional sys_modules folders; empty when the feature is off.
+std::filesystem::path GetSysModulesDir();
 // Activity ID of the one-shot launchActivity game intent; empty sends none.
 const std::string& GetLaunchActivity();
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS

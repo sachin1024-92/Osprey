@@ -9,6 +9,7 @@
 #include "loader/symbolDatabase.h"
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -115,6 +116,9 @@ struct Program {
 	bool                            dbg_print_reloc             = false;
 	std::vector<uint8_t>            rela_bits;
 	uint64_t                        proc_param_vaddr            = 0;
+	// Osprey: a system library loaded from the user's sys_modules folder. Its exports serve
+	// imports before HLE does.
+	bool lle_system_module = false;
 };
 
 class RuntimeLinker {
@@ -177,6 +181,21 @@ private:
 
 	static const ModuleId*  FindModule(const Program& program, const std::string& id);
 	static const LibraryId* FindLibrary(const Program& program, const std::string& id);
+
+	// Osprey: optional system libraries dumped from the user's own console (see OSPREY.md).
+	void LoadSystemModules();
+	void PrintImportPaths();
+
+	// Where the relocations of each imported library were bound, while sys_modules is on.
+	struct ImportPaths {
+		uint64_t    lle    = 0;
+		uint64_t    hle    = 0;
+		uint64_t    module = 0; // a PRX the game ships
+		uint64_t    stub   = 0;
+		std::string lle_file;
+	};
+	std::map<std::string, ImportPaths> m_import_paths;
+	bool                               m_track_import_paths = false;
 
 	std::vector<Program*>           m_programs;
 	std::unique_ptr<SymbolDatabase> m_symbols;
