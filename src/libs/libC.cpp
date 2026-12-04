@@ -612,10 +612,10 @@ static KYTY_SYSV_ABI int snprintf(VA_ARGS) {
 	return GetGuestSnprintfCtxFunc()(&ctx);
 }
 
+// Guest FILE* values are host ones (stdout, and the files libs/libcCompat.cpp opens);
+// NULL flushes every stream.
 int KYTY_SYSV_ABI fflush(FILE* stream) {
 	PRINT_NAME();
-
-	EXIT_NOT_IMPLEMENTED(stream != stdout);
 
 	return ::fflush(stream);
 }
