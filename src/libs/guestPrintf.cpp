@@ -16,6 +16,7 @@
 
 #include <cfloat>
 #include <cmath>
+#include <string>
 #include <vector>
 
 namespace Libs {
@@ -443,7 +444,7 @@ static size_t _strnlen_s(const Char* str, size_t maxsize) {
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 static int kyty_printf_internal(bool sn, char* sn_s, size_t sn_n, const char* format,
-                                VaList* va_list) {
+                                VaList* va_list, std::string* str_out = nullptr) {
 	std::vector<char> buffer;
 
 	uint32_t flags     = 0;
@@ -772,7 +773,9 @@ static int kyty_printf_internal(bool sn, char* sn_s, size_t sn_n, const char* fo
 	// termination
 	out(static_cast<char>(0), &buffer, idx < maxlen ? idx : maxlen - 1U, maxlen);
 
-	if (sn) {
+	if (str_out != nullptr) {
+		str_out->assign(buffer.data(), idx);
+	} else if (sn) {
 		int s = snprintf(sn_s, sn_n, "%s", buffer.data());
 		EXIT_NOT_IMPLEMENTED(static_cast<size_t>(s) >= sn_n);
 	} else {
@@ -821,6 +824,10 @@ guest_snprintf_ctx_func_t GetGuestSnprintfCtxFunc() {
 
 guest_vprintf_func_t GetGuestVprintfFunc() {
 	return kyty_vprintf;
+}
+
+int GuestVFormat(std::string* out, const char* format, VaList* va_list) {
+	return kyty_printf_internal(false, nullptr, 0, format, va_list, out);
 }
 
 } // namespace Libs

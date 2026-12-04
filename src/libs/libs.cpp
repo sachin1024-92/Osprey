@@ -6,6 +6,10 @@
 
 namespace Libs {
 
+namespace LibcCompat {
+LIB_DEFINE(InitLibcCompat_1);
+} // namespace LibcCompat
+
 namespace LibContentDelete {
 LIB_DEFINE(InitContentDelete_1);
 } // namespace LibContentDelete
@@ -167,6 +171,8 @@ void InitAll(Loader::SymbolDatabase* s) {
 	LibGen5::VrrStatus::InitVideoOutVrrStatus_1(s);
 	LibVoice::InitVoice_1(s);
 	InitWebBrowserDialog_1(s);
+	// Last: the runtime linker uses these only when nothing else has the symbol.
+	LibcCompat::InitLibcCompat_1(s);
 }
 
 namespace LibContentExport {

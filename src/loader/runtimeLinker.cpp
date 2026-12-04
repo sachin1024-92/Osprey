@@ -1364,6 +1364,17 @@ void RuntimeLinker::Clear() {
 	m_track_import_paths = false;
 }
 
+// Homebrew built with the ps5-native-app-boilerplate ships a sce_module/libc.prx that only
+// satisfies the loader: every function it exports, malloc included, is
+// "pxor xmm0, xmm0; xor eax, eax; ret". The console binds those imports to its own libc.
+static bool IsStubLibcProgram(const Program* p) {
+	static constexpr uint8_t RETURN_ZERO[] = {0x66, 0x0F, 0xEF, 0xC0, 0x31, 0xC0, 0xC3};
+	const auto* rec = p->export_symbols->FindByNid("gQX+4GDQjpM", SymbolType::Func); // malloc
+	return rec != nullptr && rec->vaddr != 0 &&
+	       std::memcmp(reinterpret_cast<const void*>(rec->vaddr), RETURN_ZERO,
+	                   sizeof(RETURN_ZERO)) == 0;
+}
+
 void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* program,
                             SymbolRecord* out_info, bool* bind_self) {
 	KYTY_PROFILER_FUNCTION();
@@ -1437,8 +1448,15 @@ void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* p
 			source    = Source::Hle;
 			return true;
 		}
+		const SymbolRecord* stub_export = nullptr;
 		for (auto* p: m_programs) {
 			if (const auto* rec = p->export_symbols->Find(key); rec != nullptr) {
+				if (IsStubLibcProgram(p)) {
+					if (stub_export == nullptr) {
+						stub_export = rec;
+					}
+					continue;
+				}
 				*out_info = *rec;
 				if (bind_self != nullptr) {
 					*bind_self = (p == program);
@@ -1446,6 +1464,13 @@ void RuntimeLinker::Resolve(const std::string& name, SymbolType type, Program* p
 				source = Source::Module;
 				return true;
 			}
+		}
+		// The LibcCompat functions (libs/libcCompat.cpp) stand in for a stand-in libc.prx; they
+		// must not replace a real libc.prx, whose heap the rest of the program shares.
+		if (stub_export != nullptr) {
+			const auto* compat = m_symbols->Find({key.name, "LibcCompat", "LibcCompat", key.type});
+			*out_info          = (compat != nullptr ? *compat : *stub_export);
+			return true;
 		}
 		return false;
 	};
