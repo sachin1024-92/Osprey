@@ -78,6 +78,8 @@ int main(int argc, char **argv) {
   host.resize(480, 360);
   views->SetBackgroundImage(game.path());
   host.show();
+  // pic0 loads on a worker thread.
+  views->WaitForBackground();
   QApplication::processEvents();
   const QPoint empty(views->width() - 60, views->height() - 30);
 
@@ -92,10 +94,11 @@ int main(int argc, char **argv) {
 
   const auto card = grid->visualRect(grid->model()->index(0, GAME_NAME_COLUMN))
                         .translated(grid->viewport()->mapTo(views, QPoint()));
-  Check(card.width() == 64 + 16, "the card is not the cover plus its padding wide");
-  Check(image.pixelColor(card.topLeft() + QPoint(8 + 32, 8 + 32)) == QColor(Qt::blue),
+  constexpr int inset = GameGridDelegate::CARD_MARGIN + GameGridDelegate::CARD_PADDING;
+  Check(card.width() == 64 + 2 * inset, "the card is not the cover plus its padding wide");
+  Check(image.pixelColor(card.topLeft() + QPoint(inset + 32, inset + 32)) == QColor(Qt::blue),
         "the cover is not drawn inside the card padding");
-  Check(ShowsPanel(image.pixelColor(card.topLeft() + QPoint(4, 40))),
+  Check(ShowsPanel(image.pixelColor(card.topLeft() + QPoint(GameGridDelegate::CARD_MARGIN + 4, 40))),
         "the card panel does not back its padding");
 
   PaintCounter counter;

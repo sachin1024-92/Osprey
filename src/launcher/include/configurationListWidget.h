@@ -14,6 +14,9 @@ class ConfigurationItem;
 class CompatibilityDatabase;
 class ControllerPreview;
 class QEvent;
+class QFrame;
+class QLabel;
+class QPushButton;
 class QTreeWidgetItem;
 
 namespace Ui {
@@ -27,7 +30,7 @@ public:
 	explicit ConfigurationListWidget(QWidget* parent = nullptr);
 	~ConfigurationListWidget() override;
 
-	void SetRunEnabled(bool flag) { m_run_enabled = flag; }
+	void SetRunEnabled(bool flag);
 	void SetRuntimeDirectory(const QString& directory) { m_runtime_directory = directory; }
 	void SetControllerPreview(ControllerPreview* preview) { m_controller_preview = preview; }
 
@@ -79,6 +82,20 @@ private:
 	void               ImportGameSettings(QWidget* parent);
 	void               ExportGameSettings(QWidget* parent) const;
 	[[nodiscard]] bool HasValidGameDirectory() const;
+
+	// Osprey: the brand header, library heading and selection bar with its Play button, built in
+	// code around the .ui layout.
+	void SetupOspreyChrome();
+	void UpdateSelectionBar();
+	void UpdateLibraryCount();
+
+	QLabel*      m_library_count     = nullptr;
+	QFrame*      m_selection_bar     = nullptr;
+	QLabel*      m_selection_cover   = nullptr;
+	QLabel*      m_selection_title   = nullptr;
+	QLabel*      m_selection_status  = nullptr;
+	QLabel*      m_selection_details = nullptr;
+	QPushButton* m_play_button       = nullptr;
 
 	ConfigurationItem*            m_selected_item = nullptr;
 	bool                          m_run_enabled   = true;

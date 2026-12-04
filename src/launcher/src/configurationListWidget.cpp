@@ -52,6 +52,11 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QSettings>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QPainterPath>
+#include <QLabel>
+#include <QFrame>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStyle>
@@ -74,9 +79,10 @@
 
 #include "ui_configuration_list_widget.h"
 
-constexpr char CONF_FILE_NAME[]    = "Kyty.ini";
-constexpr char CONF_ORG_NAME[]     = "Kyty";
-constexpr char CONF_APP_NAME[]     = "Kyty";
+// Osprey keeps its own settings, so an official KytyPS5 install on the same PC keeps its own too.
+constexpr char CONF_FILE_NAME[]    = "Osprey.ini";
+constexpr char CONF_ORG_NAME[]     = "Osprey";
+constexpr char CONF_APP_NAME[]     = "Osprey";
 constexpr char CONF_SECTION_NAME[] = "GameConfigurations";
 constexpr char CONF_LAUNCHER[]     = "Launcher";
 constexpr char CONF_GAME_DIR[]     = "game_dir";
@@ -229,6 +235,7 @@ ConfigurationListWidget::ConfigurationListWidget(QWidget* parent)
 	m_ui->cfgs_list->sortItems(GAME_NAME_COLUMN, Qt::AscendingOrder);
 	SetupGameGrid(m_ui->cfgs_list, m_ui->cfgs_grid);
 	m_ui->cfgs_grid->setContextMenuPolicy(Qt::CustomContextMenu);
+	SetupOspreyChrome();
 
 	connect(m_ui->refresh_action, &QAction::triggered, this,
 	        &ConfigurationListWidget::ScanGameDirectory);
@@ -275,10 +282,11 @@ ConfigurationListWidget::ConfigurationListWidget(QWidget* parent)
 
 	ReadSettings();
 	m_ui->grid_size_slider->setVisible(m_ui->grid_view_button->isChecked());
-	const int grid_size = m_ui->grid_size_slider->value();
-	m_ui->cfgs_grid->setIconSize(QSize(grid_size, grid_size));
+	m_ui->cfgs_grid->setProperty("osprey_cover_size", m_ui->grid_size_slider->value());
+	FitGameGrid(m_ui->cfgs_grid);
 	connect(m_ui->grid_size_slider, &QSlider::valueChanged, this, [this](int width) {
-		m_ui->cfgs_grid->setIconSize(QSize(width, width));
+		m_ui->cfgs_grid->setProperty("osprey_cover_size", width);
+		FitGameGrid(m_ui->cfgs_grid);
 		if (!m_ui->grid_size_slider->isSliderDown()) {
 			WriteSettings();
 		}
@@ -292,6 +300,188 @@ ConfigurationListWidget::ConfigurationListWidget(QWidget* parent)
 	if (!m_compatibility->IsLocal()) {
 		m_compatibility->Load();
 	}
+}
+
+void ConfigurationListWidget::SetupOspreyChrome() {
+	// Brand at the start of the toolbar row.
+	auto* logo = new QLabel(this);
+	logo->setObjectName(QStringLiteral("osprey_logo"));
+	logo->setPixmap(QIcon(QStringLiteral(":/icons/osprey.svg")).pixmap(QSize(40, 40), devicePixelRatioF()));
+	auto* title = new QLabel(QStringLiteral("Osprey"), this);
+	title->setObjectName(QStringLiteral("osprey_title"));
+	auto* subtitle = new QLabel(tr("PS5 emulator  \u00b7  based on KytyPS5"), this);
+	subtitle->setObjectName(QStringLiteral("osprey_subtitle"));
+	auto* brand_text = new QVBoxLayout;
+	brand_text->setSpacing(0);
+	brand_text->addWidget(title);
+	brand_text->addWidget(subtitle);
+	auto* brand = new QHBoxLayout;
+	brand->setSpacing(10);
+	brand->addWidget(logo);
+	brand->addLayout(brand_text);
+	brand->addSpacing(18);
+	m_ui->horizontalLayout->insertLayout(0, brand);
+	m_ui->horizontalLayout->setSpacing(6);
+	m_ui->verticalLayout->setSpacing(12);
+
+	QPixmap search(QSize(16, 16) * devicePixelRatioF());
+	search.setDevicePixelRatio(devicePixelRatioF());
+	search.fill(Qt::transparent);
+	{
+		QPainter painter(&search);
+		QIcon(QStringLiteral(":/icons/search.svg")).paint(&painter, QRect(0, 0, 16, 16));
+		painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+		painter.fillRect(QRect(0, 0, 16, 16), QColor(0x6f7d8c));
+	}
+	m_ui->search_line_edit->addAction(QIcon(search), QLineEdit::LeadingPosition);
+
+	// "Library" and the game count above the views.
+	auto* heading = new QHBoxLayout;
+	heading->setSpacing(10);
+	auto* library = new QLabel(tr("Library"), this);
+	library->setObjectName(QStringLiteral("library_heading"));
+	m_library_count = new QLabel(this);
+	m_library_count->setObjectName(QStringLiteral("library_count"));
+	heading->addWidget(library);
+	heading->addWidget(m_library_count);
+	heading->addStretch(1);
+	m_ui->verticalLayout->insertLayout(1, heading);
+
+	// The selected game and its Play button below the views.
+	m_selection_bar = new QFrame(this);
+	m_selection_bar->setObjectName(QStringLiteral("selection_bar"));
+	auto* bar = new QHBoxLayout(m_selection_bar);
+	bar->setContentsMargins(14, 12, 14, 12);
+	bar->setSpacing(14);
+	m_selection_cover = new QLabel(m_selection_bar);
+	m_selection_cover->setFixedSize(56, 56);
+	bar->addWidget(m_selection_cover);
+	auto* text       = new QVBoxLayout;
+	auto* title_row  = new QHBoxLayout;
+	text->setSpacing(2);
+	title_row->setSpacing(10);
+	m_selection_title = new QLabel(m_selection_bar);
+	m_selection_title->setObjectName(QStringLiteral("selection_title"));
+	m_selection_status = new QLabel(m_selection_bar);
+	m_selection_status->setObjectName(QStringLiteral("status_pill"));
+	m_selection_details = new QLabel(m_selection_bar);
+	m_selection_details->setObjectName(QStringLiteral("selection_details"));
+	title_row->addWidget(m_selection_title);
+	title_row->addWidget(m_selection_status);
+	title_row->addStretch(1);
+	text->addLayout(title_row);
+	text->addWidget(m_selection_details);
+	bar->addLayout(text, 1);
+	m_play_button = new QPushButton(tr("Play"), m_selection_bar);
+	m_play_button->setObjectName(QStringLiteral("play_button"));
+	m_play_button->setIcon(QIcon(QStringLiteral(":/icons/play.svg")));
+	m_play_button->setIconSize(QSize(16, 16));
+	m_play_button->setCursor(Qt::PointingHandCursor);
+	m_play_button->setToolTip(tr("Start the selected game (or double-click its card)"));
+	bar->addWidget(m_play_button);
+	m_ui->verticalLayout->addWidget(m_selection_bar);
+	connect(m_play_button, &QPushButton::clicked, this, [this]() {
+		if (m_run_enabled && m_selected_item != nullptr) {
+			emit Run();
+		}
+	});
+	// A cover decoded in the background, or a new size or status, shows up in the bar too. Only a
+	// change to the selected game's row redraws it, so scanning a big library stays cheap.
+	connect(m_ui->cfgs_list->model(), &QAbstractItemModel::dataChanged, this,
+	        [this](const QModelIndex& top_left, const QModelIndex& bottom_right) {
+		        if (m_selected_item == nullptr || top_left.parent().isValid()) {
+			        return;
+		        }
+		        const int row = m_ui->cfgs_list->indexOfTopLevelItem(m_selected_item);
+		        if (row >= top_left.row() && row <= bottom_right.row()) {
+			        UpdateSelectionBar();
+		        }
+	        });
+	UpdateSelectionBar();
+}
+
+void ConfigurationListWidget::SetRunEnabled(bool flag) {
+	m_run_enabled = flag;
+	UpdateSelectionBar();
+}
+
+void ConfigurationListWidget::UpdateLibraryCount() {
+	if (m_library_count == nullptr) {
+		return;
+	}
+	const int total = m_ui->cfgs_list->topLevelItemCount();
+	int       shown = 0;
+	for (int index = 0; index < total; index++) {
+		shown += m_ui->cfgs_list->topLevelItem(index)->isHidden() ? 0 : 1;
+	}
+	m_ui->game_views->SetNoMatches(total > 0 && shown == 0 ? m_ui->search_line_edit->text().trimmed()
+	                                                       : QString());
+	if (shown != total) {
+		m_library_count->setText(tr("%1 of %2 games").arg(shown).arg(total));
+	} else {
+		m_library_count->setText(total == 1 ? tr("1 game") : tr("%1 games").arg(total));
+	}
+}
+
+void ConfigurationListWidget::UpdateSelectionBar() {
+	if (m_selection_bar == nullptr) {
+		return;
+	}
+	const auto* item = m_selected_item;
+	m_selection_bar->setVisible(item != nullptr);
+	if (item == nullptr) {
+		return;
+	}
+	const auto& info = item->GetInfo();
+	m_selection_title->setText(info.name);
+
+	const char* status = nullptr;
+	QString     status_text;
+	switch (info.game_status) {
+		case Configuration::GameStatus::InGame: status = "ingame"; status_text = tr("In game"); break;
+		case Configuration::GameStatus::MainMenu: status = "menus"; status_text = tr("Main menu"); break;
+		case Configuration::GameStatus::Logo: status = "intro"; status_text = tr("Logo"); break;
+		case Configuration::GameStatus::DoesntBoot: status = "nothing"; status_text = tr("Doesn't boot"); break;
+		case Configuration::GameStatus::Unknown: break;
+	}
+	m_selection_status->setVisible(status != nullptr);
+	if (status != nullptr && m_selection_status->property("status").toString() != QLatin1String(status)) {
+		m_selection_status->setProperty("status", QLatin1String(status));
+		// Re-polish so the stylesheet picks up the new [status] property.
+		m_selection_status->style()->unpolish(m_selection_status);
+		m_selection_status->style()->polish(m_selection_status);
+	}
+	m_selection_status->setText(status_text);
+
+	QStringList details;
+	for (const auto& part: {info.title_id,
+	                        info.gameVersion.isEmpty() ? QString() : QStringLiteral("v") + info.gameVersion,
+	                        item->text(GAME_SIZE_COLUMN)}) {
+		if (!part.isEmpty() && part != QStringLiteral("\u2014")) {
+			details.append(part);
+		}
+	}
+	m_selection_details->setText(details.join(QStringLiteral("   \u00b7   ")));
+
+	// The cover with rounded corners, like the cards.
+	const qreal dpr = devicePixelRatioF();
+	QPixmap     cover(QSize(56, 56) * dpr);
+	cover.setDevicePixelRatio(dpr);
+	cover.fill(Qt::transparent);
+	{
+		QPainter painter(&cover);
+		painter.setRenderHint(QPainter::Antialiasing);
+		painter.setRenderHint(QPainter::SmoothPixmapTransform);
+		QPainterPath clip;
+		clip.addRoundedRect(QRectF(0, 0, 56, 56), 10, 10);
+		painter.setClipPath(clip);
+		painter.drawPixmap(QRect(0, 0, 56, 56), item->icon(GAME_NAME_COLUMN).pixmap(QSize(56, 56), dpr));
+	}
+	m_selection_cover->setPixmap(cover);
+
+	const bool running = item->IsRunning();
+	m_play_button->setEnabled(m_run_enabled && !running);
+	m_play_button->setText(running ? tr("Running") : tr("Play"));
 }
 
 ConfigurationListWidget::~ConfigurationListWidget() {
@@ -398,7 +588,7 @@ void ConfigurationListWidget::ReadSettings() {
 	ConfigurationEditDialog::ReadSettings(*s);
 
 	s->beginGroup(CONF_LAUNCHER);
-	m_ui->grid_view_button->setChecked(s->value("grid_view", false).toBool());
+	m_ui->grid_view_button->setChecked(s->value("grid_view", true).toBool());
 	m_ui->grid_size_slider->setValue(
 	    s->value("grid_icon_width", m_ui->grid_size_slider->value()).toInt());
 	m_game_dirs = NormalizeGameDirectories(SettingsStringList(s->value(CONF_GAME_DIRS)));
@@ -826,6 +1016,7 @@ void ConfigurationListWidget::ScanGameDirectory() {
 	}
 	m_ui->cfgs_list->setCurrentItem(selected_item);
 	SelectItem(selected_item);
+	UpdateLibraryCount();
 }
 
 void ConfigurationListWidget::edit_configuration() {
@@ -1243,6 +1434,7 @@ void ConfigurationListWidget::filter_configurations(const QString& text) {
 		m_ui->cfgs_list->setCurrentItem(nullptr);
 		SelectItem(nullptr);
 	}
+	UpdateLibraryCount();
 }
 
 void ConfigurationListWidget::SelectItem(QTreeWidgetItem* witem) {
@@ -1252,6 +1444,7 @@ void ConfigurationListWidget::SelectItem(QTreeWidgetItem* witem) {
 		m_ui->game_views->SetBackgroundImage({});
 		m_ui->edit_button->setEnabled(false);
 		m_ui->delete_button->setEnabled(false);
+		UpdateSelectionBar();
 		emit Select();
 		return;
 	}
@@ -1261,6 +1454,7 @@ void ConfigurationListWidget::SelectItem(QTreeWidgetItem* witem) {
 
 	m_selected_item = item;
 	m_ui->game_views->SetBackgroundImage(item->GetInfo().basedir);
+	UpdateSelectionBar();
 
 	emit Select();
 }

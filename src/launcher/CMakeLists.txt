@@ -43,7 +43,7 @@ add_executable(launcher_game_views_tests EXCLUDE_FROM_ALL
 	src/launcherTheme.cpp
 	resources.qrc
 )
-target_link_libraries(launcher_game_views_tests Qt6::Widgets common)
+target_link_libraries(launcher_game_views_tests Qt6::Concurrent Qt6::Widgets common)
 target_include_directories(launcher_game_views_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set_target_properties(launcher_game_views_tests PROPERTIES AUTOUIC ON AUTORCC ON)
 

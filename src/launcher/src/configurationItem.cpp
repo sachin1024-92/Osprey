@@ -12,6 +12,7 @@
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
@@ -221,10 +222,33 @@ void ConfigurationItem::Update(bool reload_icon) {
 	}
 
 	if (reload_icon) {
-		const auto icon_data = GameContent::ReadFile(
-		    m_info->basedir, QStringLiteral("sce_sys/icon0.png"), GameContent::MaxImageSize);
-		QPixmap icon;
-		m_icon = !icon_data.isEmpty() && icon.loadFromData(icon_data) ? QIcon(icon) : QIcon {};
+		// Osprey: decode covers on a worker thread, so scanning a large library does not freeze the
+		// launcher. PS5 covers are 512 pixels, which a large card on a high-DPI screen still needs;
+		// anything bigger is shrunk to that.
+		const auto load = [basedir = m_info->basedir]() {
+			QImage image;
+			image.loadFromData(GameContent::ReadFile(basedir, QStringLiteral("sce_sys/icon0.png"),
+			                                         GameContent::MaxImageSize));
+			if (image.width() > 512 || image.height() > 512) {
+				image = image.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+			}
+			return image;
+		};
+		const auto apply = [this](const QImage& image) {
+			m_icon = image.isNull() ? QIcon {} : QIcon(QPixmap::fromImage(image));
+			UpdateIcon();
+		};
+		// Archives keep a shared decompression cache, so read them on this thread.
+		if (GameContent::IsArchive(m_info->basedir)) {
+			apply(load());
+		} else {
+			auto* watcher = new QFutureWatcher<QImage>(this);
+			connect(watcher, &QFutureWatcher<QImage>::finished, this, [watcher, apply]() {
+				watcher->deleteLater();
+				apply(watcher->result());
+			});
+			watcher->setFuture(QtConcurrent::run(load));
+		}
 	}
 	UpdateIcon();
 	UpdateStatusIndicator();

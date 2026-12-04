@@ -1,0 +1,335 @@
+/* Osprey theme: loaded after launcher.qss when the Osprey theme is selected. */
+/* Osprey launcher theme. Colours: background #0B0F14, panel #111821, raised #18212C,
+   line #243040, text #E6EDF3, muted #8D9AA9, accent #38BDF8 to #7C5CFF. */
+
+QWidget {
+    font-size: 10pt;
+}
+
+QDialog#MainDialog {
+    background: #0B0F14;
+}
+
+QToolTip {
+    background: #18212C;
+    color: #E6EDF3;
+    border: 1px solid #2B394B;
+    border-radius: 6px;
+    padding: 5px 8px;
+}
+
+/* Header */
+QLabel#osprey_title {
+    color: #F1F5F9;
+    font-size: 17pt;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+QLabel#osprey_subtitle {
+    color: #8D9AA9;
+    font-size: 9pt;
+}
+
+/* Toolbar */
+QToolButton#grid_view_button,
+QToolButton#refresh_button,
+QToolButton#global_settings_button,
+QToolButton#input_mapping_button,
+QToolButton#edit_button,
+QToolButton#trophy_overview_button,
+QToolButton#delete_button {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 6px;
+}
+
+QToolButton#grid_view_button:hover,
+QToolButton#refresh_button:hover,
+QToolButton#global_settings_button:hover,
+QToolButton#input_mapping_button:hover,
+QToolButton#edit_button:hover,
+QToolButton#trophy_overview_button:hover,
+QToolButton#delete_button:hover {
+    background: #18212C;
+    border-color: #2B394B;
+}
+
+QToolButton#grid_view_button:checked,
+QToolButton#grid_view_button:pressed,
+QToolButton#refresh_button:pressed,
+QToolButton#global_settings_button:pressed,
+QToolButton#input_mapping_button:pressed,
+QToolButton#edit_button:pressed,
+QToolButton#trophy_overview_button:pressed,
+QToolButton#delete_button:pressed {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+QToolButton#delete_button:hover {
+    background: rgba(255, 90, 95, 0.14);
+    border-color: rgba(255, 90, 95, 0.45);
+}
+
+QLineEdit#search_line_edit {
+    background: #111821;
+    border: 1px solid #243040;
+    border-radius: 17px;
+    color: #E6EDF3;
+    padding: 7px 14px;
+    min-height: 20px;
+    selection-background-color: #38BDF8;
+    selection-color: #0B0F14;
+}
+
+QLineEdit#search_line_edit:hover {
+    border-color: #33445A;
+}
+
+QLineEdit#search_line_edit:focus {
+    border-color: #38BDF8;
+    background: #0F1620;
+}
+
+QSlider#grid_size_slider::groove:horizontal {
+    height: 4px;
+    background: #243040;
+    border-radius: 2px;
+}
+
+QSlider#grid_size_slider::sub-page:horizontal {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #38BDF8, stop:1 #7C5CFF);
+    border-radius: 2px;
+}
+
+QSlider#grid_size_slider::handle:horizontal {
+    background: #E6EDF3;
+    border: 2px solid #38BDF8;
+    width: 12px;
+    height: 12px;
+    margin: -6px 0;
+    border-radius: 8px;
+}
+
+/* Game views: transparent, so the selected game's art shows behind them */
+QTreeWidget#cfgs_list,
+QListView#cfgs_grid {
+    background: transparent;
+    border: 0;
+    color: #E6EDF3;
+    outline: 0;
+}
+
+QListView#cfgs_grid {
+    padding: 8px;
+}
+
+QTreeWidget#cfgs_list {
+    padding: 4px;
+}
+
+QTreeWidget#cfgs_list::item {
+    background: transparent;
+    border-bottom: 1px solid rgba(43, 57, 75, 0.6);
+    padding: 6px 4px;
+}
+
+QTreeWidget#cfgs_list::item:hover {
+    background: rgba(24, 33, 44, 0.75);
+}
+
+QTreeWidget#cfgs_list::item:selected {
+    background: rgba(56, 189, 248, 0.18);
+    color: #F1F5F9;
+}
+
+QTreeWidget#cfgs_list QHeaderView::section {
+    background: rgba(17, 24, 33, 0.92);
+    color: #8D9AA9;
+    border: 0;
+    border-bottom: 1px solid #243040;
+    padding: 8px 8px;
+    font-weight: 600;
+}
+
+/* Now-playing bar */
+QFrame#selection_bar {
+    background: rgba(17, 24, 33, 0.94);
+    border: 1px solid #243040;
+    border-radius: 16px;
+}
+
+QLabel#selection_title {
+    color: #F1F5F9;
+    font-size: 13pt;
+    font-weight: 700;
+}
+
+QLabel#selection_details {
+    color: #8D9AA9;
+}
+
+QPushButton#play_button {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #38BDF8, stop:1 #7C5CFF);
+    border: 0;
+    border-radius: 21px;
+    color: #FFFFFF;
+    font-size: 11pt;
+    font-weight: 700;
+    min-height: 42px;
+    min-width: 150px;
+    padding: 0 26px;
+}
+
+QPushButton#play_button:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #5CCBFA, stop:1 #9077FF);
+}
+
+QPushButton#play_button:pressed {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2A9FD8, stop:1 #6A4BE8);
+}
+
+QPushButton#play_button:disabled {
+    background: #18212C;
+    color: #5B6878;
+}
+
+/* Footer */
+QLabel#label_settings_file,
+QLabel#label_Interpreter,
+QLabel#label_Version {
+    color: #6F7D8C;
+    font-size: 8.5pt;
+}
+
+QLabel#check_updates_link {
+    color: #38BDF8;
+}
+
+QCheckBox {
+    color: #B8C4D0;
+    spacing: 8px;
+}
+
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid #33445A;
+    border-radius: 5px;
+    background: #111821;
+}
+
+QCheckBox::indicator:hover {
+    border-color: #38BDF8;
+}
+
+QCheckBox::indicator:checked {
+    background: #38BDF8;
+    border-color: #38BDF8;
+    image: url(:/icons/check.svg);
+}
+
+QLabel#label_theme {
+    color: #B8C4D0;
+}
+
+QComboBox#theme_combo {
+    background: #111821;
+    border: 1px solid #243040;
+    border-radius: 8px;
+    color: #E6EDF3;
+    padding: 5px 10px;
+    min-width: 110px;
+}
+
+QComboBox#theme_combo:hover {
+    border-color: #38BDF8;
+}
+
+QComboBox#theme_combo::drop-down {
+    border: 0;
+    width: 22px;
+}
+
+QComboBox QAbstractItemView {
+    background: #18212C;
+    border: 1px solid #2B394B;
+    color: #E6EDF3;
+    selection-background-color: rgba(56, 189, 248, 0.25);
+    outline: 0;
+}
+
+/* Thin, modern scroll bars */
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 4px 2px;
+}
+
+QScrollBar::handle:vertical {
+    background: #2B394B;
+    border-radius: 3px;
+    min-height: 40px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #38BDF8;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 2px 4px;
+}
+
+QScrollBar::handle:horizontal {
+    background: #2B394B;
+    border-radius: 3px;
+    min-width: 40px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: #38BDF8;
+}
+
+QScrollBar::add-line,
+QScrollBar::sub-line,
+QScrollBar::add-page,
+QScrollBar::sub-page {
+    background: transparent;
+    border: 0;
+    width: 0;
+    height: 0;
+}
+
+QLabel#library_heading {
+    color: #F1F5F9;
+    font-size: 12pt;
+    font-weight: 700;
+}
+
+QLabel#library_count {
+    color: #8D9AA9;
+    background: #111821;
+    border: 1px solid #243040;
+    border-radius: 9px;
+    padding: 1px 8px;
+    font-size: 8.5pt;
+}
+
+QLabel#status_pill {
+    border-radius: 9px;
+    padding: 2px 9px;
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #0B0F14;
+    background: #8D9AA9;
+}
+
+/* KytyPS5's compatibility levels, best first: in game, main menu, logo, doesn't boot. */
+QLabel#status_pill[status="ingame"]  { background: #2FD17C; }
+QLabel#status_pill[status="menus"]   { background: #38BDF8; }
+QLabel#status_pill[status="intro"]   { background: #F5B841; }
+QLabel#status_pill[status="nothing"] { background: #FF5A5F; }

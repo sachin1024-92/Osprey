@@ -1,4 +1,5 @@
 #include "mainDialog.h"
+#include "launcherTheme.h"
 
 #include "cheatFile.h"
 #include "configuration.h"
@@ -84,15 +85,7 @@ private:
 	static bool       g_close_terminal;
 	static int        g_theme;
 
-	static void ApplyTheme(int theme) {
-		auto scheme = Qt::ColorScheme::Unknown;
-		switch (theme) {
-			case 1: scheme = Qt::ColorScheme::Dark; break;
-			case 2: scheme = Qt::ColorScheme::Light; break;
-			default: break;
-		}
-		QApplication::styleHints()->setColorScheme(scheme);
-	}
+	static void ApplyTheme(int theme) { LauncherTheme::Apply(theme); }
 
 	Ui::MainDialog* m_ui             = {nullptr};
 	MainDialog*     m_main_dialog    = nullptr;
@@ -107,7 +100,7 @@ private:
 QByteArray MainDialogPrivate::g_last_geometry;
 bool       MainDialogPrivate::g_check_updates_on_startup = true;
 bool       MainDialogPrivate::g_close_terminal           = false;
-int        MainDialogPrivate::g_theme                    = 0;
+int        MainDialogPrivate::g_theme                    = LauncherTheme::Osprey;
 
 MainDialog::MainDialog(QWidget* parent): QDialog(parent), m_p(new MainDialogPrivate(this)) {
 	m_p->Setup(this);
@@ -177,6 +170,35 @@ void MainDialogPrivate::Setup(MainDialog* main_dialog) {
 
 	m_ui->label_settings_file->setText(tr("Settings file: ") + m_ui->widget->GetSettingsFile());
 
+	// Osprey: the paths live in the version line's tooltip, and the options sit on the same line,
+	// so the footer is one quiet row.
+	m_ui->label_settings_file->setVisible(false);
+	m_ui->label_Interpreter->setVisible(false);
+	// The version line takes the free room and may be cut short; its tooltip has all of it.
+	m_ui->label_Version->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	m_ui->label_Version->setMinimumWidth(120);
+	m_ui->versionLayout->setStretchFactor(m_ui->label_Version, 1);
+	m_ui->versionSpacer->changeSize(0, 0, QSizePolicy::Fixed, QSizePolicy::Minimum);
+	for (QWidget* option: {static_cast<QWidget*>(m_ui->check_updates_on_startup),
+	                       static_cast<QWidget*>(m_ui->close_terminal),
+	                       static_cast<QWidget*>(m_ui->label_theme),
+	                       static_cast<QWidget*>(m_ui->theme_combo)}) {
+		m_ui->verticalLayout_4->removeWidget(option);
+		m_ui->themeLayout->removeWidget(option);
+		if (option != m_ui->theme_combo) {
+			m_ui->versionLayout->addSpacing(option == m_ui->label_theme ? 18 : 12);
+		}
+		m_ui->versionLayout->addWidget(option);
+	}
+	m_ui->verticalLayout_4->removeItem(m_ui->themeLayout);
+	delete m_ui->themeLayout;
+	m_ui->themeLayout = nullptr;
+	m_ui->gridLayout->setContentsMargins(22, 16, 22, 12);
+	m_ui->verticalLayout_4->setSpacing(6);
+
+	if (g_last_geometry.isEmpty()) {
+		main_dialog->resize(1280, 820);
+	}
 	m_main_dialog->restoreGeometry(g_last_geometry);
 
 	Update();
@@ -209,6 +231,8 @@ void MainDialogPrivate::FindInterpreter() {
 		if (lines.count() >= 2) {
 			m_ui->label_Version->setText(
 			    tr("Version: ") + (lines.at(0).startsWith("exe_name") ? lines.at(1) : lines.at(0)));
+			m_ui->label_Version->setToolTip(m_ui->label_settings_file->text() + QStringLiteral("\n") +
+			                                m_ui->label_Interpreter->text());
 		} else {
 			found = false;
 		}
