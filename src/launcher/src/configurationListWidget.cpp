@@ -265,6 +265,14 @@ ConfigurationListWidget::ConfigurationListWidget(QWidget* parent)
 	connect(m_ui->grid_view_button, &QToolButton::toggled, this, [this](bool grid) {
 		m_ui->grid_size_slider->setVisible(grid);
 		auto* view = grid ? static_cast<QAbstractItemView*>(m_ui->cfgs_grid) : m_ui->cfgs_list;
+		// Osprey: when the focus is in the view being left, QStackedLayout hands it to the first
+		// focusable widget of the new page. In the list that is the first game's status box, and
+		// focusing it made that game the selected one. Drop the focus first; the view takes it
+		// below.
+		if (auto* focused = QApplication::focusWidget();
+		    focused != nullptr && m_ui->game_views->isAncestorOf(focused)) {
+			focused->clearFocus();
+		}
 		m_ui->game_views->setCurrentWidget(view);
 		view->setCurrentIndex(view->currentIndex().siblingAtColumn(GAME_NAME_COLUMN));
 		view->scrollTo(view->currentIndex());
